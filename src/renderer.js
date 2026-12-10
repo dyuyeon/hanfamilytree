@@ -21,18 +21,28 @@ function svgEl(tag, attrs = {}) {
 }
 
 export class FamilyTreeRenderer {
-  constructor(svgElement, { onSelectPerson }) {
+  constructor(svgElement, { onSelectPerson, onSelectionChange }) {
     this.svg = svgElement;
     this.onSelectPerson = onSelectPerson;
+    this.onSelectionChange = onSelectionChange;
 
     this.transform = { x: 0, y: 0, scale: 1 };
+    this.interactionMode = 'pan'; // 'pan' | 'select'
     this.isPanning = false;
     this.panStart = { x: 0, y: 0 };
+    this.isSelecting = false;
+    this.selectStart = { x: 0, y: 0 };
+    this.justDraggedMarquee = false;
     this.lastLayout = null;
-    this.selectedId = null;
+    this.selectedIds = new Set();
 
     this.initSvgStructure();
     this.bindInteractions();
+  }
+
+  setInteractionMode(mode) {
+    this.interactionMode = mode === 'select' ? 'select' : 'pan';
+    this.svg.classList.toggle('select-mode', this.interactionMode === 'select');
   }
 
   initSvgStructure() {
@@ -98,12 +108,51 @@ export class FamilyTreeRenderer {
     this.viewport.appendChild(this.edgesLayer);
     this.viewport.appendChild(this.nodesLayer);
     this.svg.appendChild(this.viewport);
+
+    // Marquee selection box overlay (in SVG screen coordinates)
+    this.marqueeRect = svgEl('rect', {
+      class: 'selection-marquee',
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      rx: 6,
+      ry: 6,
+      fill: 'rgba(37, 99, 235, 0.12)',
+      stroke: '#2563EB',
+      'stroke-width': 1.5,
+      'stroke-dasharray': '5 3',
+      visibility: 'hidden',
+      'pointer-events': 'none',
+    });
+    this.svg.appendChild(this.marqueeRect);
   }
 
   bindInteractions() {
     this.svg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const hitNode = e.target.closest('.person-node');
+      const useMarquee = this.interactionMode === 'select' || e.shiftKey;
+
+      if (useMarquee && (!hitNode || e.shiftKey || this.interactionMode === 'select')) {
+        // If clicking directly on a node in select mode without dragging, click handler still fires unless dragged
+        const rect = this.svg.getBoundingClientRect();
+        this.isSelecting = true;
+        this.justDraggedMarquee = false;
+        this.selectStart = {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        };
+        this.marqueeRect.setAttribute('x', this.selectStart.x);
+        this.marqueeRect.setAttribute('y', this.selectStart.y);
+        this.marqueeRect.setAttribute('width', 0);
+        this.marqueeRect.setAttribute('height', 0);
+        this.svg.setPointerCapture(e.pointerId);
+        return;
+      }
+
       // Only pan when dragging background or edges
-      if (e.target.closest('.person-node')) return;
+      if (hitNode) return;
       this.isPanning = true;
       this.panStart = {
         x: e.clientX - this.transform.x,
@@ -114,23 +163,88 @@ export class FamilyTreeRenderer {
     });
 
     this.svg.addEventListener('pointermove', (e) => {
+      if (this.isSelecting) {
+        const rect = this.svg.getBoundingClientRect();
+        const currX = e.clientX - rect.left;
+        const currY = e.clientY - rect.top;
+        const x = Math.min(this.selectStart.x, currX);
+        const y = Math.min(this.selectStart.y, currY);
+        const w = Math.abs(currX - this.selectStart.x);
+        const h = Math.abs(currY - this.selectStart.y);
+
+        if (w > 4 || h > 4) {
+          this.justDraggedMarquee = true;
+          this.marqueeRect.setAttribute('visibility', 'visible');
+          this.marqueeRect.setAttribute('x', x);
+          this.marqueeRect.setAttribute('y', y);
+          this.marqueeRect.setAttribute('width', w);
+          this.marqueeRect.setAttribute('height', h);
+        }
+        return;
+      }
+
       if (!this.isPanning) return;
       this.transform.x = e.clientX - this.panStart.x;
       this.transform.y = e.clientY - this.panStart.y;
       this.applyTransform();
     });
 
-    const endPan = () => {
+    const endInteraction = (e) => {
+      if (this.isSelecting) {
+        this.isSelecting = false;
+        this.marqueeRect.setAttribute('visibility', 'hidden');
+
+        if (this.justDraggedMarquee && this.lastLayout) {
+          const rect = this.svg.getBoundingClientRect();
+          const currX = e.clientX - rect.left;
+          const currY = e.clientY - rect.top;
+          const minSX = Math.min(this.selectStart.x, currX);
+          const maxSX = Math.max(this.selectStart.x, currX);
+          const minSY = Math.min(this.selectStart.y, currY);
+          const maxSY = Math.max(this.selectStart.y, currY);
+
+          // Convert screen marquee rect to world coordinates
+          const { x: tx, y: ty, scale } = this.transform;
+          const minWX = (minSX - tx) / scale;
+          const maxWX = (maxSX - tx) / scale;
+          const minWY = (minSY - ty) / scale;
+          const maxWY = (maxSY - ty) / scale;
+
+          const half = LAYOUT.NODE_SIZE / 2;
+          const matched = [];
+          for (const node of this.lastLayout.nodes) {
+            const overlapsX = node.x + half >= minWX && node.x - half <= maxWX;
+            const overlapsY = node.y + half >= minWY && node.y - half <= maxWY;
+            if (overlapsX && overlapsY) {
+              matched.push(node.person.id);
+            }
+          }
+
+          if (this.onSelectionChange) {
+            this.onSelectionChange(matched);
+          }
+          setTimeout(() => {
+            this.justDraggedMarquee = false;
+          }, 0);
+        }
+        return;
+      }
+
       if (!this.isPanning) return;
       this.isPanning = false;
       this.svg.classList.remove('panning');
     };
-    this.svg.addEventListener('pointerup', endPan);
-    this.svg.addEventListener('pointercancel', endPan);
+    this.svg.addEventListener('pointerup', endInteraction);
+    this.svg.addEventListener('pointercancel', endInteraction);
 
     // Click on empty background deselects
     this.bgRect.addEventListener('click', () => {
-      if (this.onSelectPerson) this.onSelectPerson(null);
+      if (this.justDraggedMarquee) return;
+      if (this.onSelectionChange) {
+        this.onSelectionChange([]);
+      } else if (this.onSelectPerson) {
+        this.onSelectPerson(null);
+      }
     });
 
     // Wheel zoom centered on cursor
@@ -200,8 +314,10 @@ export class FamilyTreeRenderer {
     this.applyTransform();
   }
 
-  render(people, selectedId = null) {
-    this.selectedId = selectedId;
+  render(people, selectedIds = []) {
+    this.selectedIds = selectedIds instanceof Set
+      ? selectedIds
+      : new Set(Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []);
     const layout = computeFamilyLayout(people);
     this.lastLayout = layout;
 
@@ -292,7 +408,7 @@ export class FamilyTreeRenderer {
 
     for (const node of layout.nodes) {
       const { person, x, y } = node;
-      const isSelected = person.id === selectedId;
+      const isSelected = this.selectedIds.has(person.id);
       const isMale = person.gender === 'M';
       const isDeceased = person.isDeceased;
 
@@ -515,6 +631,14 @@ export class FamilyTreeRenderer {
 
       g.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (this.justDraggedMarquee) return;
+        if ((e.metaKey || e.ctrlKey || e.shiftKey) && this.onSelectionChange) {
+          const next = new Set(this.selectedIds);
+          if (next.has(person.id)) next.delete(person.id);
+          else next.add(person.id);
+          this.onSelectionChange(Array.from(next));
+          return;
+        }
         if (this.onSelectPerson) this.onSelectPerson(person.id);
       });
 

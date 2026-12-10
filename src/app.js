@@ -3,13 +3,25 @@ import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
 
 const store = new FamilyTreeStore();
+let selectedIds = new Set();
 let selectedId = null;
+let selectModeActive = false;
 let toastTimer = null;
 
 // DOM references
 const svgEl = document.getElementById('tree-svg');
 const emptyStateEl = document.getElementById('empty-state');
 const noSelectionEl = document.getElementById('no-selection');
+const multiSelectionPanelEl = document.getElementById('multi-selection-panel');
+const multiPanelTitle = document.getElementById('multi-panel-title');
+const multiPanelList = document.getElementById('multi-panel-list');
+const btnPanelBatchDelete = document.getElementById('btn-panel-batch-delete');
+const btnPanelClearSelection = document.getElementById('btn-panel-clear-selection');
+const multiSelectBarEl = document.getElementById('multi-select-bar');
+const multiSelectCountEl = document.getElementById('multi-select-count');
+const btnBatchDelete = document.getElementById('btn-batch-delete');
+const btnClearSelection = document.getElementById('btn-clear-selection');
+const btnToggleSelectMode = document.getElementById('btn-toggle-select-mode');
 const personEditorEl = document.getElementById('person-editor');
 
 const editorIdBadge = document.getElementById('editor-id-badge');
@@ -85,19 +97,57 @@ const renderer = new FamilyTreeRenderer(svgEl, {
   onSelectPerson(id) {
     selectPerson(id);
   },
+  onSelectionChange(ids) {
+    setSelection(ids);
+  },
 });
 
-function selectPerson(id, { focusName = false } = {}) {
-  selectedId = id && store.get(id) ? id : null;
+function setSelection(ids, { focusName = false } = {}) {
+  const validIds = (ids || []).filter((id) => store.get(id));
+  selectedIds = new Set(validIds);
+  selectedId = validIds.length === 1 ? validIds[0] : null;
   renderAll();
 
-  if (selectedId) {
+  if (validIds.length > 0) {
     switchTab('inspector');
-    if (focusName) {
+    if (focusName && selectedId) {
       fieldName.focus();
       fieldName.select();
     }
   }
+}
+
+function selectPerson(id, { focusName = false } = {}) {
+  setSelection(id ? [id] : [], { focusName });
+}
+
+function toggleSelectMode(forceState) {
+  selectModeActive = typeof forceState === 'boolean' ? forceState : !selectModeActive;
+  renderer.setInteractionMode(selectModeActive ? 'select' : 'pan');
+  btnToggleSelectMode.classList.toggle('btn-mode-active', selectModeActive);
+  btnToggleSelectMode.textContent = selectModeActive ? '⬚ 블럭 선택 중' : '⬚ 블럭 선택';
+  if (selectModeActive) {
+    showToast('블럭 선택 모드: 캔버스를 드래그해 여러 인물을 선택하세요.');
+  }
+}
+
+function deleteSelectedPeople() {
+  const ids = Array.from(selectedIds).filter((id) => store.get(id));
+  if (ids.length === 0) return;
+
+  const names = ids.map((id) => store.get(id)?.name || id);
+  const preview = names.length <= 4 ? names.join(', ') : `${names.slice(0, 4).join(', ')} 외 ${names.length - 4}명`;
+  const msg =
+    ids.length === 1
+      ? `"${names[0]}" 인물을 삭제하시겠습니까?`
+      : `선택한 ${ids.length}명(${preview})을 모두 삭제하시겠습니까?`;
+
+  if (!confirm(msg)) return;
+  const count = store.deletePeople(ids);
+  selectedIds.clear();
+  selectedId = null;
+  renderAll();
+  showToast(`${count}명의 인물을 삭제했습니다.`);
 }
 
 function switchTab(tabName) {
@@ -110,6 +160,44 @@ function switchTab(tabName) {
 }
 
 function renderInspector() {
+  const validSelected = Array.from(selectedIds).filter((id) => store.get(id));
+
+  // Floating bar on canvas whenever 2+ people are selected (or 1+ while in block select mode)
+  const showFloatingBar = validSelected.length >= 2 || (selectModeActive && validSelected.length >= 1);
+  multiSelectBarEl.classList.toggle('hidden', !showFloatingBar);
+  if (showFloatingBar) {
+    multiSelectCountEl.textContent = `${validSelected.length}명 선택됨`;
+    btnBatchDelete.textContent = `선택 삭제 (${validSelected.length}명)`;
+  }
+
+  if (validSelected.length >= 2) {
+    noSelectionEl.classList.add('hidden');
+    personEditorEl.classList.add('hidden');
+    multiSelectionPanelEl.classList.remove('hidden');
+
+    multiPanelTitle.textContent = `${validSelected.length}명의 인물이 선택됨`;
+    btnPanelBatchDelete.textContent = `선택한 ${validSelected.length}명 모두 삭제`;
+    multiPanelList.innerHTML = '';
+
+    for (const id of validSelected) {
+      const p = store.get(id);
+      if (!p) continue;
+      const li = document.createElement('li');
+      const shapeClass = p.isDeceased ? 'deceased' : p.gender === 'F' ? 'female' : 'male';
+      li.innerHTML = `
+        <span style="display:inline-flex;align-items:center;gap:8px;">
+          <span class="legend-shape ${shapeClass}"></span>
+          <strong>${escapeHtml(p.name)}</strong>${p.isDeceased ? ' (故)' : ''}
+        </span>
+        <code>${p.id}</code>
+      `;
+      multiPanelList.appendChild(li);
+    }
+    return;
+  }
+
+  multiSelectionPanelEl.classList.add('hidden');
+
   const person = selectedId ? store.get(selectedId) : null;
   if (!person) {
     noSelectionEl.classList.remove('hidden');
@@ -187,7 +275,7 @@ function renderDataTable() {
 
   for (const p of people) {
     const tr = document.createElement('tr');
-    if (p.id === selectedId) tr.classList.add('selected-row');
+    if (selectedIds.has(p.id)) tr.classList.add('selected-row');
 
     const spouseNames = p.spouseIds
       .map((sid) => store.get(sid)?.name || sid)
@@ -233,7 +321,7 @@ function escapeHtml(str) {
 function renderAll() {
   const people = store.getAll();
   emptyStateEl.classList.toggle('hidden', people.length > 0);
-  renderer.render(people, selectedId);
+  renderer.render(people, selectedIds);
   renderInspector();
   renderDataTable();
 }
@@ -499,8 +587,31 @@ linkModalEl.addEventListener('click', (e) => {
   if (e.target === linkModalEl) closeLinkModal();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && activeLinkMode) closeLinkModal();
+  if (e.key === 'Escape') {
+    if (activeLinkMode) {
+      closeLinkModal();
+    } else if (selectedIds.size > 0) {
+      setSelection([]);
+    } else if (selectModeActive) {
+      toggleSelectMode(false);
+    }
+    return;
+  }
+
+  // Delete / Backspace shortcut to delete selected person(s) when not typing in an input
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !activeLinkMode && selectedIds.size > 0) {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
+    e.preventDefault();
+    deleteSelectedPeople();
+  }
 });
+
+btnToggleSelectMode.addEventListener('click', () => toggleSelectMode());
+btnBatchDelete.addEventListener('click', deleteSelectedPeople);
+btnPanelBatchDelete.addEventListener('click', deleteSelectedPeople);
+btnClearSelection.addEventListener('click', () => setSelection([]));
+btnPanelClearSelection.addEventListener('click', () => setSelection([]));
 
 btnSiblingLeft.addEventListener('click', () => {
   if (!selectedId) return;
@@ -518,13 +629,7 @@ btnSiblingRight.addEventListener('click', () => {
 
 btnDeletePerson.addEventListener('click', () => {
   if (!selectedId) return;
-  const p = store.get(selectedId);
-  if (!p) return;
-  if (!confirm(`"${p.name}" 인물을 삭제하시겠습니까?`)) return;
-  store.deletePerson(selectedId);
-  selectedId = null;
-  renderAll();
-  showToast('인물이 삭제되었습니다.');
+  deleteSelectedPeople();
 });
 
 // Add standalone root person
@@ -541,8 +646,7 @@ btnEmptyAdd.addEventListener('click', handleAddRoot);
 // Sample & Clear
 function handleLoadSample() {
   store.loadSampleData();
-  selectedId = 'P007';
-  renderAll();
+  setSelection(['P007']);
   renderer.fitToView();
   showToast('샘플 가족 관계도를 불러왔습니다.');
 }
@@ -554,8 +658,7 @@ btnClearAll.addEventListener('click', () => {
   if (store.getAll().length === 0) return;
   if (!confirm('모든 가족 관계도 데이터를 초기화하시겠습니까?')) return;
   store.clearAll();
-  selectedId = null;
-  renderAll();
+  setSelection([]);
   showToast('초기화되었습니다.');
 });
 
@@ -586,8 +689,7 @@ inputImportCsv.addEventListener('change', (e) => {
     try {
       const people = parseCsvToPeople(String(reader.result || ''));
       store.replaceAll(people);
-      selectedId = people[0]?.id || null;
-      renderAll();
+      setSelection(people[0]?.id ? [people[0].id] : []);
       renderer.fitToView();
       showToast(`CSV에서 ${people.length}명의 데이터를 불러왔습니다.`);
     } catch (err) {
@@ -623,6 +725,6 @@ const loaded = store.loadFromStorage();
 if (!loaded) {
   store.loadSampleData();
 }
-selectedId = store.getAll()[0]?.id || null;
-renderAll();
+const firstId = store.getAll()[0]?.id || null;
+setSelection(firstId ? [firstId] : []);
 requestAnimationFrame(() => renderer.fitToView());

@@ -26,6 +26,9 @@
         <button id="btn-add-root" class="btn btn-primary" title="새 독립 인물 추가">
           + 새 인물
         </button>
+        <button id="btn-toggle-select-mode" class="btn btn-secondary" title="드래그로 여러 인물을 블럭 선택합니다 (이동 모드에서도 Shift+드래그 가능)">
+          ⬚ 블럭 선택
+        </button>
 
         <div class="divider"></div>
 
@@ -60,6 +63,13 @@
       <!-- Left: Interactive Graph Canvas -->
       <section class="canvas-pane">
         <svg id="tree-svg" class="tree-svg" aria-label="가족 관계도 그래프"></svg>
+
+        <!-- Multi-Selection Floating Action Bar -->
+        <div id="multi-select-bar" class="multi-select-bar hidden">
+          <span id="multi-select-count" class="multi-select-count">0명 선택됨</span>
+          <button id="btn-batch-delete" class="btn btn-danger btn-sm">선택 삭제</button>
+          <button id="btn-clear-selection" class="btn btn-ghost btn-sm">선택 해제</button>
+        </div>
 
         <!-- Empty State Overlay -->
         <div id="empty-state" class="empty-state hidden">
@@ -113,9 +123,26 @@
           <div id="no-selection" class="no-selection">
             <p class="hint-title">그래프에서 인물을 클릭하세요</p>
             <p class="hint-desc">
-              선택한 사람을 기준으로 <strong>배우자 추가</strong>, <strong>자녀 추가</strong>,
-              <strong>얼굴 사진 등록</strong>, <strong>사망 처리</strong>를 할 수 있습니다.
+              선택한 사람을 기준으로 <strong>배우자·자녀·부모·형제 추가</strong>,
+              <strong>얼굴 사진 등록</strong>, <strong>사망 처리</strong>를 할 수 있습니다.<br />
+              상단 <strong>⬚ 블럭 선택</strong> 또는 <strong>Shift + 드래그</strong>로 여러 인물을 한 번에 선택해 삭제할 수 있습니다.
             </p>
+          </div>
+
+          <div id="multi-selection-panel" class="multi-selection-panel hidden">
+            <div class="multi-panel-header">
+              <strong id="multi-panel-title">0명의 인물이 선택됨</strong>
+              <p class="hint-desc">선택한 인물들을 한 번에 삭제하거나 선택을 해제할 수 있습니다.</p>
+            </div>
+            <ul id="multi-panel-list" class="multi-panel-list"></ul>
+            <div class="multi-panel-actions">
+              <button type="button" id="btn-panel-batch-delete" class="btn btn-danger">
+                선택한 인물 모두 삭제
+              </button>
+              <button type="button" id="btn-panel-clear-selection" class="btn btn-secondary">
+                선택 해제
+              </button>
+            </div>
           </div>
 
           <div id="person-editor" class="person-editor hidden">

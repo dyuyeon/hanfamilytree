@@ -552,16 +552,24 @@ export class FamilyTreeStore {
   }
 
   deletePerson(id) {
-    if (!this.people.has(id)) return false;
-    this.people.delete(id);
+    return this.deletePeople([id]) > 0;
+  }
+
+  deletePeople(ids) {
+    const idSet = new Set((ids || []).filter((id) => this.people.has(id)));
+    if (idSet.size === 0) return 0;
+
+    for (const id of idSet) {
+      this.people.delete(id);
+    }
 
     for (const p of this.people.values()) {
-      p.spouseIds = p.spouseIds.filter((sid) => sid !== id);
-      p.parentIds = p.parentIds.filter((pid) => pid !== id);
+      p.spouseIds = p.spouseIds.filter((sid) => !idSet.has(sid));
+      p.parentIds = p.parentIds.filter((pid) => !idSet.has(pid));
     }
 
     this.notify();
-    return true;
+    return idSet.size;
   }
 
   replaceAll(records) {
