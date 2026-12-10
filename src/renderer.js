@@ -8,7 +8,7 @@
  * - Face Photo: Clipped cleanly inside the square (male) or circle (female)
  */
 
-import { computeFamilyLayout, LAYOUT } from './layout.js';
+import { computeFamilyLayout, LAYOUT, getSurname, getClanLabel } from './layout.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -21,10 +21,11 @@ function svgEl(tag, attrs = {}) {
 }
 
 export class FamilyTreeRenderer {
-  constructor(svgElement, { onSelectPerson, onSelectionChange }) {
+  constructor(svgElement, { onSelectPerson, onSelectionChange, onOpenClan }) {
     this.svg = svgElement;
     this.onSelectPerson = onSelectPerson;
     this.onSelectionChange = onSelectionChange;
+    this.onOpenClan = onOpenClan;
 
     this.transform = { x: 0, y: 0, scale: 1 };
     this.interactionMode = 'pan'; // 'pan' | 'select'
@@ -245,6 +246,7 @@ export class FamilyTreeRenderer {
 
     this.svg.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      if (e.target.closest('.spouse-home-btn')) return;
       const hitNode = e.target.closest('.person-node');
       const useMarquee = this.interactionMode === 'select' || e.shiftKey;
 
@@ -359,11 +361,11 @@ export class FamilyTreeRenderer {
     this.applyTransform();
   }
 
-  render(people, selectedIds = []) {
+  render(people, selectedIds = [], layoutOptions = {}) {
     this.selectedIds = selectedIds instanceof Set
       ? selectedIds
       : new Set(Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []);
-    const layout = computeFamilyLayout(people);
+    const layout = computeFamilyLayout(people, layoutOptions);
     this.lastLayout = layout;
 
     this.edgesLayer.innerHTML = '';
@@ -672,6 +674,73 @@ export class FamilyTreeRenderer {
         });
         subText.textContent = subStr.length > 18 ? subStr.slice(0, 17) + '…' : subStr;
         g.appendChild(subText);
+      }
+
+      // House button below spouses to jump to their natal clan family tree
+      if (node.isSpouseNode) {
+        const surname = getSurname(person.name);
+        const shortLabel = /^[가-힣]+$/.test(surname) ? `${surname}씨` : surname.slice(0, 5);
+        const btnW = Math.max(54, shortLabel.length * 10 + 28);
+        const btnH = 22;
+        const btnY = half + 46;
+
+        const homeBtn = svgEl('g', {
+          class: 'spouse-home-btn',
+          transform: `translate(0, ${btnY})`,
+          'data-clan-person-id': person.id,
+          style: 'cursor: pointer;',
+        });
+
+        const titleEl = svgEl('title');
+        titleEl.textContent = `${getClanLabel(person.name)} 가계도로 이동 (배우자 수준까지 표시)`;
+        homeBtn.appendChild(titleEl);
+
+        homeBtn.appendChild(
+          svgEl('rect', {
+            x: -btnW / 2,
+            y: 0,
+            width: btnW,
+            height: btnH,
+            rx: 11,
+            ry: 11,
+            fill: '#FFFFFF',
+            stroke: '#CBD5E1',
+            'stroke-width': 1.25,
+          })
+        );
+
+        // Crisp minimalist house icon on the left side of the pill
+        const iconX = -btnW / 2 + 12;
+        const iconY = btnH / 2;
+        const houseIcon = svgEl('g', {
+          transform: `translate(${iconX}, ${iconY})`,
+          fill: 'none',
+          stroke: '#475569',
+          'stroke-width': 1.5,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        });
+        houseIcon.appendChild(svgEl('path', { d: 'M -5 0.5 L 0 -4.2 L 5 0.5' }));
+        houseIcon.appendChild(svgEl('path', { d: 'M -3.5 -0.5 L -3.5 4.2 L 3.5 4.2 L 3.5 -0.5' }));
+        homeBtn.appendChild(houseIcon);
+
+        const homeLabel = svgEl('text', {
+          x: 7,
+          y: btnH / 2 + 3.8,
+          'text-anchor': 'middle',
+          fill: '#334155',
+          'font-size': 10.5,
+          'font-weight': 700,
+        });
+        homeLabel.textContent = shortLabel;
+        homeBtn.appendChild(homeLabel);
+
+        homeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.onOpenClan) this.onOpenClan(person.id);
+        });
+
+        g.appendChild(homeBtn);
       }
 
       g.addEventListener('click', (e) => {

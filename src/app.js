@@ -1,16 +1,24 @@
 import { FamilyTreeStore } from './model.js';
 import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
+import { buildClanSubgraph, getClanLabel } from './layout.js';
 
 const store = new FamilyTreeStore();
 let selectedIds = new Set();
 let selectedId = null;
 let selectModeActive = false;
+let clanFocalId = null; // null = full tree view, string = focal person's clan view (up to spouse level)
+let clanHistory = [];
 let toastTimer = null;
 
 // DOM references
 const svgEl = document.getElementById('tree-svg');
 const emptyStateEl = document.getElementById('empty-state');
+const clanBannerEl = document.getElementById('clan-banner');
+const clanBannerTitle = document.getElementById('clan-banner-title');
+const clanBannerSub = document.getElementById('clan-banner-sub');
+const btnClanBack = document.getElementById('btn-clan-back');
+const btnClanAll = document.getElementById('btn-clan-all');
 const noSelectionEl = document.getElementById('no-selection');
 const multiSelectionPanelEl = document.getElementById('multi-selection-panel');
 const multiPanelTitle = document.getElementById('multi-panel-title');
@@ -100,7 +108,45 @@ const renderer = new FamilyTreeRenderer(svgEl, {
   onSelectionChange(ids) {
     setSelection(ids);
   },
+  onOpenClan(personId) {
+    openClanView(personId);
+  },
 });
+
+function openClanView(personId, { pushHistory = true } = {}) {
+  const person = store.get(personId);
+  if (!person) return;
+
+  if (pushHistory && clanFocalId !== personId) {
+    clanHistory.push(clanFocalId);
+  }
+  clanFocalId = personId;
+  setSelection([personId]);
+  requestAnimationFrame(() => renderer.fitToView());
+  showToast(`${getClanLabel(person.name)} 가계도로 이동했습니다 (배우자 수준까지 표시).`);
+}
+
+function goClanBack() {
+  if (clanHistory.length === 0) {
+    exitClanView();
+    return;
+  }
+  const prev = clanHistory.pop();
+  clanFocalId = prev && store.get(prev) ? prev : null;
+  if (clanFocalId) {
+    setSelection([clanFocalId]);
+  } else {
+    renderAll();
+  }
+  requestAnimationFrame(() => renderer.fitToView());
+}
+
+function exitClanView() {
+  clanFocalId = null;
+  clanHistory = [];
+  renderAll();
+  requestAnimationFrame(() => renderer.fitToView());
+}
 
 function setSelection(ids, { focusName = false } = {}) {
   const validIds = (ids || []).filter((id) => store.get(id));
@@ -319,9 +365,32 @@ function escapeHtml(str) {
 }
 
 function renderAll() {
-  const people = store.getAll();
-  emptyStateEl.classList.toggle('hidden', people.length > 0);
-  renderer.render(people, selectedIds);
+  const allPeople = store.getAll();
+  emptyStateEl.classList.toggle('hidden', allPeople.length > 0);
+
+  // If focal person was deleted, fall back to full view
+  if (clanFocalId && !store.get(clanFocalId)) {
+    clanFocalId = null;
+    clanHistory = [];
+  }
+
+  let visiblePeople = allPeople;
+  const layoutOptions = {};
+
+  if (clanFocalId) {
+    const focal = store.get(clanFocalId);
+    visiblePeople = buildClanSubgraph(allPeople, clanFocalId);
+    layoutOptions.focalPersonId = clanFocalId;
+
+    clanBannerEl.classList.remove('hidden');
+    clanBannerTitle.textContent = `🏠 ${getClanLabel(focal.name)}`;
+    clanBannerSub.textContent = `${focal.name} 기준 · 배우자 수준까지 표시`;
+    btnClanBack.classList.toggle('hidden', clanHistory.length === 0);
+  } else {
+    clanBannerEl.classList.add('hidden');
+  }
+
+  renderer.render(visiblePeople, selectedIds, layoutOptions);
   renderInspector();
   renderDataTable();
 }
@@ -448,6 +517,7 @@ btnAddParent.addEventListener('click', () => {
   const parent = store.addParent(selectedId);
   if (parent) {
     selectPerson(parent.id, { focusName: true });
+    requestAnimationFrame(() => renderer.fitToView());
     showToast('부모가 추가되었습니다.');
   }
 });
@@ -612,6 +682,8 @@ btnBatchDelete.addEventListener('click', deleteSelectedPeople);
 btnPanelBatchDelete.addEventListener('click', deleteSelectedPeople);
 btnClearSelection.addEventListener('click', () => setSelection([]));
 btnPanelClearSelection.addEventListener('click', () => setSelection([]));
+btnClanBack.addEventListener('click', goClanBack);
+btnClanAll.addEventListener('click', exitClanView);
 
 btnSiblingLeft.addEventListener('click', () => {
   if (!selectedId) return;
@@ -645,6 +717,8 @@ btnEmptyAdd.addEventListener('click', handleAddRoot);
 
 // Sample & Clear
 function handleLoadSample() {
+  clanFocalId = null;
+  clanHistory = [];
   store.loadSampleData();
   setSelection(['P007']);
   renderer.fitToView();
@@ -657,6 +731,8 @@ btnEmptySample.addEventListener('click', handleLoadSample);
 btnClearAll.addEventListener('click', () => {
   if (store.getAll().length === 0) return;
   if (!confirm('모든 가족 관계도 데이터를 초기화하시겠습니까?')) return;
+  clanFocalId = null;
+  clanHistory = [];
   store.clearAll();
   setSelection([]);
   showToast('초기화되었습니다.');

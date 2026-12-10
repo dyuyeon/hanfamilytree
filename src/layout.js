@@ -10,11 +10,134 @@ export const LAYOUT = {
   SPOUSE_GAP: 46,       // Horizontal distance between spouses' edges
   SIBLING_GAP: 48,      // Horizontal distance between sibling subtrees
   TREE_GAP: 100,        // Horizontal distance between disconnected family trees
-  LEVEL_HEIGHT: 196,    // Vertical distance between generations
+  LEVEL_HEIGHT: 214,    // Vertical distance between generations (room for spouse home button)
   SINGLE_STEM_OFFSET: 46, // Clearance below single-parent label
 };
 
-export function computeFamilyLayout(peopleList) {
+const COMPOUND_SURNAMES = ['남궁', '제갈', '선우', '독고', '황보', '사공', '서문', '소봉', '어금', '장곡'];
+
+export function getSurname(name) {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return '가족';
+  for (const cs of COMPOUND_SURNAMES) {
+    if (trimmed.startsWith(cs)) return cs;
+  }
+  // Korean Hangul name: first character is surname
+  if (/^[가-힣]/.test(trimmed)) {
+    return trimmed[0];
+  }
+  const parts = trimmed.split(/\s+/);
+  return parts[parts.length - 1];
+}
+
+export function getClanLabel(name) {
+  const surname = getSurname(name);
+  if (/^[가-힣]+$/.test(surname)) {
+    return `${surname}씨 가문`;
+  }
+  return `${surname} 가문`;
+}
+
+/**
+ * Build a clan-focused subgraph for a focal spouse person:
+ * - Walks UP from focalPerson to their natal ancestors (if any)
+ * - Walks DOWN from those ancestors to include natal siblings/family
+ * - Includes focalPerson and their spouse(s), but STOPS at focalPerson's spouse level
+ *   (does not expand focalPerson's children or focalPerson's spouse's parents/ancestors).
+ */
+export function buildClanSubgraph(peopleList, focalPersonId) {
+  const byId = new Map(peopleList.map((p) => [p.id, p]));
+  const focal = byId.get(focalPersonId);
+  if (!focal) return peopleList;
+
+  const childrenByParent = new Map();
+  for (const p of peopleList) {
+    for (const pid of p.parentIds) {
+      if (!byId.has(pid)) continue;
+      if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+      childrenByParent.get(pid).push(p);
+    }
+  }
+
+  // 1. Walk UP from focal person to collect natal ancestors & top roots
+  const natalAncestors = new Set([focal.id]);
+  const topRoots = new Set();
+  const upQueue = [focal.id];
+
+  while (upQueue.length > 0) {
+    const currId = upQueue.shift();
+    const curr = byId.get(currId);
+    if (!curr) continue;
+    const validParents = curr.parentIds.filter((pid) => byId.has(pid));
+    if (validParents.length === 0) {
+      topRoots.add(curr.id);
+    } else {
+      for (const pid of validParents) {
+        if (!natalAncestors.has(pid)) {
+          natalAncestors.add(pid);
+          upQueue.push(pid);
+        }
+      }
+    }
+  }
+
+  // 2. Walk DOWN from topRoots to collect the natal clan, stopping at focal's spouse level
+  const includedIds = new Set();
+  const marriedInSpouseIds = new Set();
+  const downVisited = new Set();
+
+  function collectDown(personId) {
+    if (downVisited.has(personId)) return;
+    downVisited.add(personId);
+    const p = byId.get(personId);
+    if (!p) return;
+
+    includedIds.add(p.id);
+
+    // Include spouses of this clan member
+    for (const sid of p.spouseIds) {
+      if (!byId.has(sid)) continue;
+      includedIds.add(sid);
+      if (!natalAncestors.has(sid) && !downVisited.has(sid)) {
+        marriedInSpouseIds.add(sid);
+      }
+    }
+
+    // STOP expanding children below the focal person (spouse level cutoff)
+    if (p.id === focal.id) {
+      return;
+    }
+
+    // Collect children of this person
+    const kids = childrenByParent.get(p.id) || [];
+    for (const kid of kids) {
+      collectDown(kid.id);
+    }
+  }
+
+  for (const rootId of topRoots) {
+    collectDown(rootId);
+  }
+
+  // 3. Project sanitized copies for layout:
+  //    - Strip parentIds on married-in spouses so they attach cleanly beside their clan spouse
+  //    - Filter spouseIds/parentIds to includedIds only
+  const projected = [];
+  for (const id of includedIds) {
+    const orig = byId.get(id);
+    if (!orig) continue;
+    const isMarriedIn = marriedInSpouseIds.has(id);
+    projected.push({
+      ...orig,
+      parentIds: isMarriedIn ? [] : orig.parentIds.filter((pid) => includedIds.has(pid)),
+      spouseIds: orig.spouseIds.filter((sid) => includedIds.has(sid)),
+    });
+  }
+
+  return projected;
+}
+
+export function computeFamilyLayout(peopleList, options = {}) {
   if (!peopleList || peopleList.length === 0) {
     return { nodes: [], marriageLines: [], familyConnectors: [], bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 } };
   }
@@ -51,13 +174,11 @@ export function computeFamilyLayout(peopleList) {
 
     visited.add(primaryId);
 
-    // Attach unvisited spouses who do not have parents of their own (or if primary has no parents, attach unvisited spouses)
+    // Attach unvisited spouses right beside primary
     const spouses = [];
     for (const sid of primary.spouseIds) {
       const sp = byId.get(sid);
       if (!sp || visited.has(sid)) continue;
-      // If spouse has parents in the tree and primary also has parents, let spouse be placed under their own parents
-      if (sp.parentIds.length > 0 && primary.parentIds.length > 0) continue;
       visited.add(sid);
       spouses.push(sp);
     }
@@ -95,9 +216,39 @@ export function computeFamilyLayout(peopleList) {
     };
   }
 
+  // Helper: check if a root candidate is an in-law clan root whose descendants connect into an already-visited spouse
+  const isInLawClanOfVisited = (rootId) => {
+    const seen = new Set([rootId]);
+    const queue = [rootId];
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      const kids = childrenByParent.get(curr) || [];
+      for (const kid of kids) {
+        if (visited.has(kid.id)) return true;
+        if (!seen.has(kid.id)) {
+          seen.add(kid.id);
+          queue.push(kid.id);
+        }
+      }
+    }
+    return false;
+  };
+
   // Pass 1: Choose true top-level roots (no parents, and no spouse with parents)
+  // Prefer roots with largest descendant count / earliest ID so the main family tree is placed first
   const candidates = sortPeople(peopleList);
   const rootUnits = [];
+
+  // If a focalPersonId is specified and is a root itself, prioritize it as primary so its spouse is placed as idx >= 1
+  const { focalPersonId = null, hideInLawClans = true } = options;
+  if (focalPersonId && byId.has(focalPersonId)) {
+    const focal = byId.get(focalPersonId);
+    const focalHasParents = focal.parentIds.some((pid) => byId.has(pid));
+    if (!focalHasParents) {
+      const unit = buildUnit(focal.id);
+      if (unit) rootUnits.push(unit);
+    }
+  }
 
   for (const p of candidates) {
     if (visited.has(p.id)) continue;
@@ -110,15 +261,23 @@ export function computeFamilyLayout(peopleList) {
     });
     if (spouseHasParents) continue;
 
+    // Skip in-law clan ancestors (e.g. a married-in spouse's parents) in the main view;
+    // they are viewed by clicking that spouse's house button.
+    if (hideInLawClans && rootUnits.length > 0 && isInLawClanOfVisited(p.id)) {
+      continue;
+    }
+
     const unit = buildUnit(p.id);
     if (unit) rootUnits.push(unit);
   }
 
-  // Pass 2: Catch any remaining unvisited people (e.g., cycles or married-in roots)
-  for (const p of candidates) {
-    if (visited.has(p.id)) continue;
-    const unit = buildUnit(p.id);
-    if (unit) rootUnits.push(unit);
+  // Pass 2: Catch any remaining unvisited people (excluding in-law clan members when hideInLawClans is true)
+  if (!hideInLawClans) {
+    for (const p of candidates) {
+      if (visited.has(p.id)) continue;
+      const unit = buildUnit(p.id);
+      if (unit) rootUnits.push(unit);
+    }
   }
 
   // Bottom-up width calculation
@@ -162,7 +321,8 @@ export function computeFamilyLayout(peopleList) {
 
     unit.members.forEach((person, idx) => {
       const x = membersStartX + idx * (LAYOUT.NODE_SIZE + LAYOUT.SPOUSE_GAP);
-      const node = { person, x, y, depth };
+      const isSpouseNode = idx >= 1;
+      const node = { person, x, y, depth, isSpouseNode };
       nodes.push(node);
       nodePosById.set(person.id, node);
       memberCoords.push(node);
@@ -213,7 +373,7 @@ export function computeFamilyLayout(peopleList) {
         }
 
         const childTopY = (depth + 1) * LAYOUT.LEVEL_HEIGHT - LAYOUT.NODE_SIZE / 2;
-        const railY = y + LAYOUT.NODE_SIZE / 2 + 78;
+        const railY = y + LAYOUT.NODE_SIZE / 2 + 92;
 
         familyConnectors.push({
           stemX,
@@ -242,7 +402,7 @@ export function computeFamilyLayout(peopleList) {
     minX = Math.min(minX, n.x - LAYOUT.NODE_SIZE / 2 - 20);
     maxX = Math.max(maxX, n.x + LAYOUT.NODE_SIZE / 2 + 20);
     minY = Math.min(minY, n.y - LAYOUT.NODE_SIZE / 2 - 20);
-    maxY = Math.max(maxY, n.y + LAYOUT.NODE_SIZE / 2 + 56);
+    maxY = Math.max(maxY, n.y + LAYOUT.NODE_SIZE / 2 + (n.isSpouseNode ? 80 : 56));
   }
 
   if (!Number.isFinite(minX)) {

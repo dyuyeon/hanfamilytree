@@ -251,6 +251,73 @@ html, body {
   filter: drop-shadow(0 0 8px rgba(37, 99, 235, 0.75));
 }
 
+.spouse-home-btn rect {
+  transition: fill 0.15s ease, stroke 0.15s ease;
+}
+
+.spouse-home-btn:hover rect {
+  fill: #eff6ff;
+  stroke: #2563eb;
+}
+
+.spouse-home-btn:hover text {
+  fill: #1d4ed8;
+}
+
+.spouse-home-btn:hover path {
+  stroke: #2563eb;
+}
+
+/* Clan View Banner */
+.clan-banner {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  z-index: 18;
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
+}
+
+.clan-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e3a8a;
+  background: #dbeafe;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.clan-banner-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.clan-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Multi-Selection Floating Bar */
 .multi-select-bar {
   position: absolute;
