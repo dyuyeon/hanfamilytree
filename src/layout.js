@@ -132,6 +132,62 @@ export function buildClanSubgraph(peopleList, focalPersonId) {
   return projected;
 }
 
+/**
+ * Build the main family view anchored on homePersonId:
+ * - Shows homePersonId's full clan (ancestors, siblings, spouses, all descendants)
+ * - Keeps married-in spouses aligned beside their partners even after parents are added in their natal clan
+ * - Also includes any completely disconnected standalone trees (e.g. newly added "+ 새 인물")
+ */
+export function buildMainViewPeople(peopleList, homePersonId) {
+  if (!peopleList || peopleList.length === 0) return [];
+  const byId = new Map(peopleList.map((p) => [p.id, p]));
+  const anchorId = homePersonId && byId.has(homePersonId) ? homePersonId : peopleList[0].id;
+
+  const mainProjected = buildClanSubgraph(peopleList, anchorId);
+  const mainIds = new Set(mainProjected.map((p) => p.id));
+
+  // Find connected component of anchorId across all edges (parent, child, spouse)
+  const adj = new Map();
+  const addEdge = (a, b) => {
+    if (!byId.has(a) || !byId.has(b)) return;
+    if (!adj.has(a)) adj.set(a, new Set());
+    if (!adj.has(b)) adj.set(b, new Set());
+    adj.get(a).add(b);
+    adj.get(b).add(a);
+  };
+  for (const p of peopleList) {
+    for (const pid of p.parentIds) addEdge(p.id, pid);
+    for (const sid of p.spouseIds) addEdge(p.id, sid);
+  }
+
+  const anchorComponent = new Set([anchorId]);
+  const q = [anchorId];
+  while (q.length > 0) {
+    const curr = q.shift();
+    const neighbors = adj.get(curr);
+    if (!neighbors) continue;
+    for (const nb of neighbors) {
+      if (!anchorComponent.has(nb)) {
+        anchorComponent.add(nb);
+        q.push(nb);
+      }
+    }
+  }
+
+  // Append completely disconnected standalone people/trees (not in-law ancestors of anchorComponent)
+  for (const p of peopleList) {
+    if (!anchorComponent.has(p.id) && !mainIds.has(p.id)) {
+      mainProjected.push({
+        ...p,
+        parentIds: p.parentIds.filter((pid) => !anchorComponent.has(pid) && byId.has(pid)),
+        spouseIds: p.spouseIds.filter((sid) => !anchorComponent.has(sid) && byId.has(sid)),
+      });
+    }
+  }
+
+  return mainProjected;
+}
+
 export function computeFamilyLayout(peopleList, options = {}) {
   if (!peopleList || peopleList.length === 0) {
     return { nodes: [], marriageLines: [], familyConnectors: [], bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 } };

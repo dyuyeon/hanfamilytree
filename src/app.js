@@ -1,13 +1,16 @@
 import { FamilyTreeStore } from './model.js';
 import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
-import { buildClanSubgraph, getClanLabel } from './layout.js';
+import { buildClanSubgraph, buildMainViewPeople, getClanLabel } from './layout.js';
+
+const HOME_ANCHOR_KEY = 'hanfamilytree_home_anchor_v1';
 
 const store = new FamilyTreeStore();
 let selectedIds = new Set();
 let selectedId = null;
 let selectModeActive = false;
-let clanFocalId = null; // null = full tree view, string = focal person's clan view (up to spouse level)
+let homePersonId = null; // Main family anchor so returning from a spouse's clan never flips the main tree
+let clanFocalId = null; // null = main family view, string = focal person's clan view
 let clanHistory = [];
 let toastTimer = null;
 
@@ -40,6 +43,7 @@ const btnUploadPhoto = document.getElementById('btn-upload-photo');
 const btnRemovePhoto = document.getElementById('btn-remove-photo');
 const inputPhotoFile = document.getElementById('input-photo-file');
 
+const personForm = document.getElementById('person-form');
 const fieldName = document.getElementById('field-name');
 const fieldGenderRadios = document.querySelectorAll('input[name="gender"]');
 const fieldDeceased = document.getElementById('field-deceased');
@@ -364,11 +368,38 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function setHomePersonId(id) {
+  homePersonId = id || null;
+  try {
+    if (homePersonId) localStorage.setItem(HOME_ANCHOR_KEY, homePersonId);
+    else localStorage.removeItem(HOME_ANCHOR_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function resolveHomePersonId(allPeople) {
+  if (allPeople.length === 0) return null;
+  if (homePersonId && store.get(homePersonId)) return homePersonId;
+  try {
+    const saved = localStorage.getItem(HOME_ANCHOR_KEY);
+    if (saved && store.get(saved)) {
+      homePersonId = saved;
+      return homePersonId;
+    }
+  } catch {
+    // ignore
+  }
+  homePersonId = allPeople[0].id;
+  setHomePersonId(homePersonId);
+  return homePersonId;
+}
+
 function renderAll() {
   const allPeople = store.getAll();
   emptyStateEl.classList.toggle('hidden', allPeople.length > 0);
 
-  // If focal person was deleted, fall back to full view
+  // If focal person was deleted, fall back to main view
   if (clanFocalId && !store.get(clanFocalId)) {
     clanFocalId = null;
     clanHistory = [];
@@ -387,6 +418,11 @@ function renderAll() {
     clanBannerSub.textContent = `${focal.name} 본가 및 이하 가족`;
     btnClanBack.classList.toggle('hidden', clanHistory.length === 0);
   } else {
+    const anchorId = resolveHomePersonId(allPeople);
+    if (anchorId) {
+      visiblePeople = buildMainViewPeople(allPeople, anchorId);
+      layoutOptions.focalPersonId = anchorId;
+    }
     clanBannerEl.classList.add('hidden');
   }
 
@@ -434,6 +470,11 @@ function processPhotoFile(file) {
 // Tabs
 tabButtons.forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+// Prevent accidental page reload when pressing Enter inside the person form
+personForm.addEventListener('submit', (e) => {
+  e.preventDefault();
 });
 
 // Live form edits
@@ -508,6 +549,7 @@ btnAddChild.addEventListener('click', () => {
   const child = store.addChild(selectedId);
   if (child) {
     selectPerson(child.id, { focusName: true });
+    requestAnimationFrame(() => renderer.fitToView());
     showToast('자녀가 추가되었습니다. 이름과 성별을 확인해 주세요.');
   }
 });
@@ -706,7 +748,9 @@ btnDeletePerson.addEventListener('click', () => {
 
 // Add standalone root person
 function handleAddRoot() {
+  const wasEmpty = store.getAll().length === 0;
   const person = store.addPerson({ name: '새 인물', gender: 'M' });
+  if (wasEmpty) setHomePersonId(person.id);
   selectPerson(person.id, { focusName: true });
   renderer.fitToView();
   showToast('새 인물이 추가되었습니다.');
@@ -720,6 +764,7 @@ function handleLoadSample() {
   clanFocalId = null;
   clanHistory = [];
   store.loadSampleData();
+  setHomePersonId('P001');
   setSelection(['P007']);
   renderer.fitToView();
   showToast('샘플 가족 관계도를 불러왔습니다.');
@@ -733,6 +778,7 @@ btnClearAll.addEventListener('click', () => {
   if (!confirm('모든 가족 관계도 데이터를 초기화하시겠습니까?')) return;
   clanFocalId = null;
   clanHistory = [];
+  setHomePersonId(null);
   store.clearAll();
   setSelection([]);
   showToast('초기화되었습니다.');
@@ -765,6 +811,9 @@ inputImportCsv.addEventListener('change', (e) => {
     try {
       const people = parseCsvToPeople(String(reader.result || ''));
       store.replaceAll(people);
+      clanFocalId = null;
+      clanHistory = [];
+      setHomePersonId(people[0]?.id || null);
       setSelection(people[0]?.id ? [people[0].id] : []);
       renderer.fitToView();
       showToast(`CSV에서 ${people.length}명의 데이터를 불러왔습니다.`);
