@@ -623,6 +623,23 @@
     </div>
   </div>
 
+  <!-- Confirm Creating New Linked Clan Tree Modal -->
+  <div id="new-clan-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="new-clan-confirm-title">🏠 새 가계도 생성 및 연결</h3>
+          <p id="new-clan-confirm-desc" class="modal-desc"></p>
+        </div>
+        <button type="button" id="btn-close-new-clan-confirm" class="icon-btn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-footer" style="gap: 8px;">
+        <button type="button" id="btn-cancel-new-clan-confirm" class="btn btn-secondary">취소</button>
+        <button type="button" id="btn-proceed-new-clan-confirm" class="btn btn-primary">새 가계도 만들고 연결</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 

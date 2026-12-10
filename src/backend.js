@@ -361,6 +361,21 @@ class LocalDemoBackend {
       });
   }
 
+  async grantSelfClanAccess(treeId, focalPersonId) {
+    if (!this.currentUser) return;
+    const db = this.loadDb();
+    const member = db.members.find(
+      (m) => m.treeId === treeId && m.userId === this.currentUser.id
+    );
+    if (member && member.role !== 'owner') {
+      if (!Array.isArray(member.allowedClanIds)) member.allowedClanIds = [];
+      if (!member.allowedClanIds.includes(focalPersonId)) {
+        member.allowedClanIds.push(focalPersonId);
+        this.saveDb(db);
+      }
+    }
+  }
+
   async resolveClanRequest(requestId, approve) {
     if (!this.currentUser) throw new Error('로그인이 필요합니다.');
     const db = this.loadDb();
@@ -776,6 +791,21 @@ class SupabaseBackend {
       status: r.status,
       createdAt: r.created_at,
     }));
+  }
+
+  async grantSelfClanAccess(treeId, focalPersonId) {
+    if (!this.currentUser) return;
+    const sb = await this.ensureClient();
+    const { data: member } = await sb
+      .from('tree_members')
+      .select('id, role, allowed_clan_ids')
+      .eq('tree_id', treeId)
+      .eq('user_id', this.currentUser.id)
+      .maybeSingle();
+    if (member && member.role !== 'owner') {
+      const next = Array.from(new Set([...(member.allowed_clan_ids || []), focalPersonId]));
+      await sb.from('tree_members').update({ allowed_clan_ids: next }).eq('id', member.id);
+    }
   }
 
   async resolveClanRequest(requestId, approve) {

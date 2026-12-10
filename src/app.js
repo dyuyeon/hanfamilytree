@@ -1,7 +1,7 @@
 import { FamilyTreeStore } from './model.js';
 import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
-import { buildClanSubgraph, buildMainViewPeople, computeFamilyLayout, getClanLabel } from './layout.js';
+import { buildClanSubgraph, buildMainViewPeople, computeFamilyLayout, getClanLabel, hasNatalFamily } from './layout.js';
 import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js';
 import { backend } from './backend.js';
 import { isSupabaseConfigured } from './config.js';
@@ -89,6 +89,14 @@ const clanLockDesc = document.getElementById('clan-lock-desc');
 const btnCloseClanLock = document.getElementById('btn-close-clan-lock');
 const btnCancelClanLock = document.getElementById('btn-cancel-clan-lock');
 const btnSendClanRequest = document.getElementById('btn-send-clan-request');
+
+const newClanConfirmModal = document.getElementById('new-clan-confirm-modal');
+const newClanConfirmTitle = document.getElementById('new-clan-confirm-title');
+const newClanConfirmDesc = document.getElementById('new-clan-confirm-desc');
+const btnCloseNewClanConfirm = document.getElementById('btn-close-new-clan-confirm');
+const btnCancelNewClanConfirm = document.getElementById('btn-cancel-new-clan-confirm');
+const btnProceedNewClanConfirm = document.getElementById('btn-proceed-new-clan-confirm');
+let pendingNewClanAction = null;
 
 // Studio DOM references
 const appShellEl = document.getElementById('app-shell');
@@ -264,7 +272,7 @@ function canUserAccessClan(personId) {
   return allowed.includes(personId);
 }
 
-function openClanView(personId, { pushHistory = true } = {}) {
+function openClanView(personId, { pushHistory = true, selectFocal = true } = {}) {
   const person = store.get(personId);
   if (!person) return;
 
@@ -282,7 +290,7 @@ function openClanView(personId, { pushHistory = true } = {}) {
     clanHistory.push(clanFocalId);
   }
   clanFocalId = personId;
-  if (appMode === 'edit') {
+  if (appMode === 'edit' && selectFocal) {
     setSelection([personId]);
   } else {
     renderAll();
@@ -634,6 +642,7 @@ function renderAll() {
   let visiblePeople = allPeople;
   const layoutOptions = {
     canAccessClan: (pid) => canUserAccessClan(pid),
+    hasSeparateClan: (pid) => hasNatalFamily(allPeople, pid) || isMainClanMember(pid),
   };
 
   if (clanFocalId) {
@@ -805,27 +814,75 @@ btnAddChild.addEventListener('click', () => {
   }
 });
 
+function needsNewClanTreeForSpouse(personId) {
+  const person = store.get(personId);
+  if (!person) return false;
+  // Already has natal parents/siblings -> separate clan tree already exists
+  if (hasNatalFamily(store.getAll(), personId)) return false;
+  // Only applies when adding parents/siblings to a married-in spouse outside the main clan bloodline
+  if (isMainClanMember(personId)) return false;
+  return person.spouseIds.length > 0;
+}
+
+function promptNewClanCreation(personId, actionLabel, onConfirm) {
+  const person = store.get(personId);
+  if (!person) return;
+  const clanLabel = `${getClanLabel(person.name)} 가계도`;
+  newClanConfirmTitle.textContent = `🏠 "${clanLabel}" 새로 만들기`;
+  newClanConfirmDesc.textContent = `"${displayName(person)}"님은 배우자입니다. 배우자의 ${actionLabel}를 추가하려면 "${clanLabel}"를 새로 만들어 현재 가계도와 연결해야 합니다. 그렇게 진행할까요?`;
+  pendingNewClanAction = async () => {
+    await onConfirm();
+    if (currentTreeId && currentMembership && currentMembership.role !== 'owner') {
+      await backend.grantSelfClanAccess(currentTreeId, personId);
+      if (!currentMembership.allowedClanIds.includes(personId)) {
+        currentMembership.allowedClanIds.push(personId);
+      }
+    }
+    openClanView(personId, { selectFocal: false });
+    showToast(`"${clanLabel}"를 새로 만들어 연결했습니다.`);
+  };
+  newClanConfirmModal.classList.remove('hidden');
+}
+
 btnAddParent.addEventListener('click', () => {
   if (!selectedId) return;
-  const parent = store.addParent(selectedId);
-  if (parent) {
-    selectPerson(parent.id, { focusName: true });
-    requestAnimationFrame(() => renderer.fitToView());
-    showToast('부모가 추가되었습니다.');
+  const targetId = selectedId;
+  const executeAddParent = () => {
+    const parent = store.addParent(targetId);
+    if (parent) {
+      selectPerson(parent.id, { focusName: true });
+      requestAnimationFrame(() => renderer.fitToView());
+      showToast('부모가 추가되었습니다.');
+    }
+  };
+
+  if (needsNewClanTreeForSpouse(targetId)) {
+    promptNewClanCreation(targetId, '부모', executeAddParent);
+    return;
   }
+  executeAddParent();
 });
 
 btnAddSibling.addEventListener('click', () => {
   if (!selectedId) return;
-  const result = store.addSibling(selectedId);
-  if (result?.sibling) {
-    selectPerson(result.sibling.id, { focusName: true });
-    showToast(
-      result.createdPlaceholderParent
-        ? '임시 부모를 생성하고 형제/자매를 추가했습니다.'
-        : '형제/자매가 추가되었습니다.'
-    );
+  const targetId = selectedId;
+  const executeAddSibling = () => {
+    const result = store.addSibling(targetId);
+    if (result?.sibling) {
+      selectPerson(result.sibling.id, { focusName: true });
+      showToast(
+        result.createdPlaceholderParent
+          ? '임시 부모를 생성하고 형제/자매를 추가했습니다.'
+          : '형제/자매가 추가되었습니다.'
+      );
+    }
+  };
+
+  if (needsNewClanTreeForSpouse(targetId)) {
+    promptNewClanCreation(targetId, '형제/자매', executeAddSibling);
+    return;
   }
+  executeAddSibling();
 });
 
 // --- Existing Person Relation Linker Modal ---
@@ -912,26 +969,36 @@ function renderLinkModalList() {
 
     if (check.ok) {
       btn.addEventListener('click', () => {
-        try {
-          if (activeLinkMode === 'child') {
-            store.linkExistingChild(selectedId, p.id);
-            showToast(`"${p.name}" 인물을 자녀로 연결했습니다.`);
-          } else if (activeLinkMode === 'parent') {
-            store.linkExistingParent(selectedId, p.id);
-            showToast(`"${p.name}" 인물을 부모로 연결했습니다.`);
-          } else if (activeLinkMode === 'sibling') {
-            const res = store.linkExistingSibling(selectedId, p.id);
-            showToast(
-              res.createdPlaceholderParent
-                ? `임시 부모를 생성하고 "${p.name}" 인물과 형제/자매로 연결했습니다.`
-                : `"${p.name}" 인물과 형제/자매로 연결했습니다.`
-            );
+        const baseId = selectedId;
+        const mode = activeLinkMode;
+        const executeLink = () => {
+          try {
+            if (mode === 'child') {
+              store.linkExistingChild(baseId, p.id);
+              showToast(`"${displayName(p)}" 인물을 자녀로 연결했습니다.`);
+            } else if (mode === 'parent') {
+              store.linkExistingParent(baseId, p.id);
+              showToast(`"${displayName(p)}" 인물을 부모로 연결했습니다.`);
+            } else if (mode === 'sibling') {
+              const res = store.linkExistingSibling(baseId, p.id);
+              showToast(
+                res.createdPlaceholderParent
+                  ? `임시 부모를 생성하고 "${displayName(p)}" 인물과 형제/자매로 연결했습니다.`
+                  : `"${displayName(p)}" 인물과 형제/자매로 연결했습니다.`
+              );
+            }
+            renderer.fitToView();
+          } catch (err) {
+            showToast(err.message || '관계 설정 중 오류가 발생했습니다.');
           }
-          closeLinkModal();
-          renderer.fitToView();
-        } catch (err) {
-          showToast(err.message || '관계 설정 중 오류가 발생했습니다.');
+        };
+
+        closeLinkModal();
+        if ((mode === 'parent' || mode === 'sibling') && needsNewClanTreeForSpouse(baseId)) {
+          promptNewClanCreation(baseId, mode === 'parent' ? '부모' : '형제/자매', executeLink);
+          return;
         }
+        executeLink();
       });
     }
 
@@ -1206,20 +1273,22 @@ async function renderDashboard() {
       focalPersonId: null,
     });
 
-    // Separate spouse clan cards:
-    // - Owner sees all named married-in spouse clans in this tree as individual clan cards
-    // - Invited members see only the spouse clans explicitly approved for them (allowedClanIds)
+    // Separate spouse clan cards ONLY for married-in spouses who actually have natal family (parents/siblings)
+    // outside the main tree — spouses without parents/siblings are already fully visible in the main tree!
     const mainLayout = computeFamilyLayout(mainPeople, { focalPersonId: anchorId });
-    const spouseNodes = mainLayout.nodes.filter(
-      (n) => n.isSpouseNode && (n.person.name || '').trim()
+    const spouseNodesWithNatalFamily = mainLayout.nodes.filter(
+      (n) =>
+        n.isSpouseNode &&
+        (n.person.name || '').trim() &&
+        hasNatalFamily(people, n.person.id)
     );
 
     const visibleClanSpouses =
       membership.role === 'owner'
-        ? spouseNodes.map((n) => n.person)
+        ? spouseNodesWithNatalFamily.map((n) => n.person)
         : (membership.allowedClanIds || [])
             .map((fid) => people.find((p) => p.id === fid))
-            .filter(Boolean);
+            .filter((p) => p && hasNatalFamily(people, p.id));
 
     const seenFocalIds = new Set();
     for (const sp of visibleClanSpouses) {
@@ -1549,6 +1618,19 @@ btnCopyInviteUrl.addEventListener('click', async () => {
     inviteResultUrl.select();
     showToast('초대 링크를 선택했습니다.');
   }
+});
+
+// New Linked Clan Confirm Modal
+function closeNewClanConfirm() {
+  pendingNewClanAction = null;
+  newClanConfirmModal.classList.add('hidden');
+}
+btnCloseNewClanConfirm.addEventListener('click', closeNewClanConfirm);
+btnCancelNewClanConfirm.addEventListener('click', closeNewClanConfirm);
+btnProceedNewClanConfirm.addEventListener('click', async () => {
+  const fn = pendingNewClanAction;
+  closeNewClanConfirm();
+  if (fn) await fn();
 });
 
 // Locked Spouse Clan Modal

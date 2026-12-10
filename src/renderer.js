@@ -370,6 +370,9 @@ export class FamilyTreeRenderer {
     this.canAccessClan = typeof layoutOptions.canAccessClan === 'function'
       ? layoutOptions.canAccessClan
       : () => true;
+    this.hasSeparateClan = typeof layoutOptions.hasSeparateClan === 'function'
+      ? layoutOptions.hasSeparateClan
+      : () => true;
     const layout = computeFamilyLayout(people, layoutOptions);
     this.lastLayout = layout;
 
@@ -735,8 +738,8 @@ export class FamilyTreeRenderer {
         }
       }
 
-      // House button below spouses to jump to their natal clan family tree (or lock icon if restricted)
-      if (node.isSpouseNode) {
+      // House button below spouses ONLY when they have a separate natal clan family tree
+      if (node.isSpouseNode && this.hasSeparateClan(person.id)) {
         const isUnlocked = this.canAccessClan(person.id);
         const surname = isUnknownName ? '가문' : getSurname(person.name);
         const shortLabel = isUnknownName

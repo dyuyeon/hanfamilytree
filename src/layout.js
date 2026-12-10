@@ -30,6 +30,16 @@ export function getSurname(name) {
   return parts[parts.length - 1];
 }
 
+/**
+ * Returns true if the person has natal family (parents or siblings) outside their spouse's line.
+ */
+export function hasNatalFamily(peopleList, personId) {
+  const byId = new Map(peopleList.map((p) => [p.id, p]));
+  const p = byId.get(personId);
+  if (!p) return false;
+  return p.parentIds.some((pid) => byId.has(pid));
+}
+
 export function getClanLabel(name) {
   const surname = getSurname(name);
   if (/^[가-힣]+$/.test(surname)) {
