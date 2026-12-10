@@ -31,6 +31,10 @@ export function computeFamilyLayout(peopleList) {
 
   const sortPeople = (arr) =>
     [...arr].sort((a, b) => {
+      const oa = a.siblingOrder != null && Number.isFinite(a.siblingOrder) ? a.siblingOrder : Infinity;
+      const ob = b.siblingOrder != null && Number.isFinite(b.siblingOrder) ? b.siblingOrder : Infinity;
+      if (oa !== ob) return oa - ob;
+
       const ya = parseInt(a.birthYear, 10);
       const yb = parseInt(b.birthYear, 10);
       if (!Number.isNaN(ya) && !Number.isNaN(yb) && ya !== yb) return ya - yb;

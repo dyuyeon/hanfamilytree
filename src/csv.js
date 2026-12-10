@@ -17,6 +17,7 @@ export const CSV_HEADERS = [
   'death_year',
   'spouse_ids',
   'parent_ids',
+  'sibling_order',
   'note',
   'photo_data_url',
 ];
@@ -46,6 +47,7 @@ export function exportPeopleToCsv(people, { includePhotos = true } = {}) {
       p.deathYear || '',
       (p.spouseIds || []).join(';'),
       (p.parentIds || []).join(';'),
+      p.siblingOrder != null && Number.isFinite(p.siblingOrder) ? String(p.siblingOrder) : '',
       p.note || '',
     ];
     if (includePhotos) {
@@ -155,6 +157,8 @@ export function parseCsvToPeople(csvText) {
 
     const spouseRaw = getCol(r, 'spouse_ids');
     const parentRaw = getCol(r, 'parent_ids');
+    const siblingOrderRaw = getCol(r, 'sibling_order');
+    const siblingOrderNum = siblingOrderRaw !== '' ? Number(siblingOrderRaw) : null;
 
     people.push({
       id,
@@ -165,6 +169,7 @@ export function parseCsvToPeople(csvText) {
       deathYear: getCol(r, 'death_year'),
       spouseIds: spouseRaw ? spouseRaw.split(';').map((s) => s.trim()).filter(Boolean) : [],
       parentIds: parentRaw ? parentRaw.split(';').map((s) => s.trim()).filter(Boolean) : [],
+      siblingOrder: Number.isFinite(siblingOrderNum) ? siblingOrderNum : null,
       note: getCol(r, 'note'),
       photoDataUrl: getCol(r, 'photo_data_url'),
     });

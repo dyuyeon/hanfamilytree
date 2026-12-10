@@ -486,6 +486,42 @@ html, body {
   cursor: not-allowed;
 }
 
+/* Sibling Order Bar */
+.sibling-order-bar {
+  margin-bottom: 18px;
+  padding: 11px 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sibling-order-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.sibling-rank-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: var(--male-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.sibling-order-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sibling-order-buttons .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* Photo Section */
 .photo-section {
   display: flex;

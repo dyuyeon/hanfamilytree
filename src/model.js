@@ -10,6 +10,7 @@
  * - deathYear: string
  * - spouseIds: string[]  (bidirectional reference)
  * - parentIds: string[]  (up to 2 parent IDs)
+ * - siblingOrder: number | null (explicit left-to-right order among siblings)
  * - note: string
  * - photoDataUrl: string (compressed data:image/jpeg;base64,... or "")
  */
@@ -80,8 +81,56 @@ export class FamilyTreeStore {
     return p.parentIds.map((pid) => this.get(pid)).filter(Boolean);
   }
 
+  sortPeopleList(arr) {
+    return [...arr].sort((a, b) => {
+      const oa = a.siblingOrder != null && Number.isFinite(a.siblingOrder) ? a.siblingOrder : Infinity;
+      const ob = b.siblingOrder != null && Number.isFinite(b.siblingOrder) ? b.siblingOrder : Infinity;
+      if (oa !== ob) return oa - ob;
+
+      const ya = parseInt(a.birthYear, 10);
+      const yb = parseInt(b.birthYear, 10);
+      if (!Number.isNaN(ya) && !Number.isNaN(yb) && ya !== yb) return ya - yb;
+
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  getSiblings(personId) {
+    const target = this.get(personId);
+    if (!target || target.parentIds.length === 0) return [];
+    const parentSet = new Set(target.parentIds);
+    const siblings = this.getAll().filter(
+      (p) => p.parentIds.length > 0 && p.parentIds.some((pid) => parentSet.has(pid))
+    );
+    return this.sortPeopleList(siblings);
+  }
+
+  moveSibling(personId, direction) {
+    const siblings = this.getSiblings(personId);
+    if (siblings.length < 2) return false;
+
+    const idx = siblings.findIndex((s) => s.id === personId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= siblings.length) return false;
+
+    // Normalize siblingOrder to 1..N first, then swap
+    siblings.forEach((s, i) => {
+      s.siblingOrder = i + 1;
+    });
+    const temp = siblings[idx].siblingOrder;
+    siblings[idx].siblingOrder = siblings[targetIdx].siblingOrder;
+    siblings[targetIdx].siblingOrder = temp;
+
+    this.notify();
+    return true;
+  }
+
   addPerson(data = {}) {
     const id = data.id || this.generateId();
+    const parsedOrder =
+      data.siblingOrder !== undefined && data.siblingOrder !== null && data.siblingOrder !== ''
+        ? Number(data.siblingOrder)
+        : null;
     const person = {
       id,
       name: (data.name || '새 인물').trim(),
@@ -91,6 +140,7 @@ export class FamilyTreeStore {
       deathYear: (data.deathYear || '').toString().trim(),
       spouseIds: Array.isArray(data.spouseIds) ? [...new Set(data.spouseIds)] : [],
       parentIds: Array.isArray(data.parentIds) ? [...new Set(data.parentIds)].slice(0, 2) : [],
+      siblingOrder: Number.isFinite(parsedOrder) ? parsedOrder : null,
       note: (data.note || '').toString(),
       photoDataUrl: data.photoDataUrl || '',
     };
@@ -109,6 +159,10 @@ export class FamilyTreeStore {
     if (updates.isDeceased !== undefined) person.isDeceased = Boolean(updates.isDeceased);
     if (updates.birthYear !== undefined) person.birthYear = updates.birthYear.toString().trim();
     if (updates.deathYear !== undefined) person.deathYear = updates.deathYear.toString().trim();
+    if (updates.siblingOrder !== undefined) {
+      const n = updates.siblingOrder === '' || updates.siblingOrder === null ? null : Number(updates.siblingOrder);
+      person.siblingOrder = Number.isFinite(n) ? n : null;
+    }
     if (updates.note !== undefined) person.note = updates.note.toString();
     if (updates.photoDataUrl !== undefined) person.photoDataUrl = updates.photoDataUrl || '';
 
@@ -131,6 +185,7 @@ export class FamilyTreeStore {
       deathYear: (spouseData.deathYear || '').toString().trim(),
       spouseIds: [base.id],
       parentIds: [],
+      siblingOrder: null,
       note: (spouseData.note || '').toString(),
       photoDataUrl: spouseData.photoDataUrl || '',
     };
@@ -163,6 +218,15 @@ export class FamilyTreeStore {
       parentIds.push(resolvedCoParent);
     }
 
+    // Determine next siblingOrder among existing children of these parents
+    const existingChildren = this.getAll().filter((p) =>
+      p.parentIds.some((pid) => parentIds.includes(pid))
+    );
+    const maxOrder = existingChildren.reduce(
+      (max, c) => (c.siblingOrder != null && Number.isFinite(c.siblingOrder) ? Math.max(max, c.siblingOrder) : max),
+      existingChildren.length
+    );
+
     const id = this.generateId();
     const child = {
       id,
@@ -173,6 +237,10 @@ export class FamilyTreeStore {
       deathYear: (childData.deathYear || '').toString().trim(),
       spouseIds: [],
       parentIds,
+      siblingOrder:
+        childData.siblingOrder != null && Number.isFinite(Number(childData.siblingOrder))
+          ? Number(childData.siblingOrder)
+          : maxOrder + 1,
       note: (childData.note || '').toString(),
       photoDataUrl: childData.photoDataUrl || '',
     };
@@ -199,6 +267,7 @@ export class FamilyTreeStore {
       deathYear: (parentData.deathYear || '').toString().trim(),
       spouseIds: existingParent ? [existingParent.id] : [],
       parentIds: [],
+      siblingOrder: null,
       note: (parentData.note || '').toString(),
       photoDataUrl: parentData.photoDataUrl || '',
     };
@@ -231,6 +300,10 @@ export class FamilyTreeStore {
     this.people.clear();
     for (const rec of records) {
       if (!rec.id) continue;
+      const parsedOrder =
+        rec.siblingOrder !== undefined && rec.siblingOrder !== null && rec.siblingOrder !== ''
+          ? Number(rec.siblingOrder)
+          : null;
       this.people.set(rec.id, {
         id: String(rec.id).trim(),
         name: (rec.name || '이름 없음').trim(),
@@ -240,6 +313,7 @@ export class FamilyTreeStore {
         deathYear: (rec.deathYear || '').toString().trim(),
         spouseIds: Array.isArray(rec.spouseIds) ? [...new Set(rec.spouseIds.filter(Boolean))] : [],
         parentIds: Array.isArray(rec.parentIds) ? [...new Set(rec.parentIds.filter(Boolean))].slice(0, 2) : [],
+        siblingOrder: Number.isFinite(parsedOrder) ? parsedOrder : null,
         note: (rec.note || '').toString(),
         photoDataUrl: rec.photoDataUrl || '',
       });

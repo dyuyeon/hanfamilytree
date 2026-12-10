@@ -32,6 +32,10 @@ const btnAddSpouse = document.getElementById('btn-add-spouse');
 const btnAddChild = document.getElementById('btn-add-child');
 const btnAddParent = document.getElementById('btn-add-parent');
 const btnDeletePerson = document.getElementById('btn-delete-person');
+const siblingOrderBar = document.getElementById('sibling-order-bar');
+const siblingOrderStatus = document.getElementById('sibling-order-status');
+const btnSiblingLeft = document.getElementById('btn-sibling-left');
+const btnSiblingRight = document.getElementById('btn-sibling-right');
 
 const btnAddRoot = document.getElementById('btn-add-root');
 const btnEmptyAdd = document.getElementById('btn-empty-add');
@@ -135,6 +139,18 @@ function renderInspector() {
   // Disable "+ 부모 추가" if already has 2 parents
   btnAddParent.disabled = person.parentIds.length >= 2;
 
+  // Sibling order controls
+  const siblings = store.getSiblings(person.id);
+  if (siblings.length >= 2) {
+    const rank = siblings.findIndex((s) => s.id === person.id);
+    siblingOrderBar.classList.remove('hidden');
+    siblingOrderStatus.textContent = `${rank + 1}번째 / 총 ${siblings.length}명`;
+    btnSiblingLeft.disabled = rank <= 0;
+    btnSiblingRight.disabled = rank >= siblings.length - 1;
+  } else {
+    siblingOrderBar.classList.add('hidden');
+  }
+
   // Relation summary
   const spouses = store.getSpouses(person.id).map((s) => `${s.name}(${s.id})`);
   const parents = store.getParents(person.id).map((p) => `${p.name}(${p.id})`);
@@ -178,6 +194,7 @@ function renderDataTable() {
       </td>
       <td>${escapeHtml(spouseNames || '-')}</td>
       <td>${escapeHtml(parentNames || '-')}</td>
+      <td>${p.siblingOrder != null ? p.siblingOrder : '-'}</td>
       <td>${p.photoDataUrl ? '있음' : '-'}</td>
     `;
 
@@ -327,6 +344,20 @@ btnAddParent.addEventListener('click', () => {
   if (parent) {
     selectPerson(parent.id, { focusName: true });
     showToast('부모가 추가되었습니다.');
+  }
+});
+
+btnSiblingLeft.addEventListener('click', () => {
+  if (!selectedId) return;
+  if (store.moveSibling(selectedId, -1)) {
+    showToast('형제 순서를 왼쪽으로 이동했습니다.');
+  }
+});
+
+btnSiblingRight.addEventListener('click', () => {
+  if (!selectedId) return;
+  if (store.moveSibling(selectedId, 1)) {
+    showToast('형제 순서를 오른쪽으로 이동했습니다.');
   }
 });
 
