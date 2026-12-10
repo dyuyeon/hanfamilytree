@@ -1,7 +1,7 @@
 import { FamilyTreeStore } from './model.js';
 import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
-import { buildClanSubgraph, buildMainViewPeople, getClanLabel } from './layout.js';
+import { buildClanSubgraph, buildMainViewPeople, computeFamilyLayout, getClanLabel } from './layout.js';
 import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js';
 import { backend } from './backend.js';
 import { isSupabaseConfigured } from './config.js';
@@ -641,8 +641,10 @@ function renderAll() {
     visiblePeople = buildClanSubgraph(allPeople, clanFocalId);
     layoutOptions.focalPersonId = clanFocalId;
 
+    const clanLabel = getClanLabel(focal.name);
+    studioTreeTitle.textContent = `${clanLabel} 가계도`;
     clanBannerEl.classList.remove('hidden');
-    clanBannerTitle.textContent = `🏠 ${getClanLabel(focal.name)}`;
+    clanBannerTitle.textContent = `🏠 ${clanLabel}`;
     clanBannerSub.textContent = `${displayName(focal)} 본가 및 이하 가족`;
     btnClanBack.classList.toggle('hidden', clanHistory.length === 0);
   } else {
@@ -650,6 +652,9 @@ function renderAll() {
     if (anchorId) {
       visiblePeople = buildMainViewPeople(allPeople, anchorId);
       layoutOptions.focalPersonId = anchorId;
+    }
+    if (currentTreeMeta) {
+      studioTreeTitle.textContent = currentTreeMeta.title;
     }
     clanBannerEl.classList.add('hidden');
   }
@@ -1177,9 +1182,68 @@ async function renderDashboard() {
     backend.listOutgoingRequests(),
   ]);
 
-  // 1. Render tree cards
+  // 1. Build individual cards: each main tree + each accessible spouse clan as its own separate family tree card
   dashTreeGrid.innerHTML = '';
-  if (myTrees.length === 0) {
+  const cardEntries = [];
+
+  for (const item of myTrees) {
+    const { tree, membership, ownerName, memberCount, pendingRequestsCount } = item;
+    const people = tree.people || [];
+    const anchorId = tree.homePersonId || people[0]?.id || null;
+    const mainPeople = anchorId ? buildMainViewPeople(people, anchorId) : people;
+
+    // Primary tree card
+    cardEntries.push({
+      kind: 'main',
+      tree,
+      membership,
+      ownerName,
+      memberCount,
+      pendingRequestsCount,
+      title: tree.title,
+      subtitle: tree.description || `관리자: ${ownerName}`,
+      peopleCount: mainPeople.length,
+      focalPersonId: null,
+    });
+
+    // Separate spouse clan cards:
+    // - Owner sees all named married-in spouse clans in this tree as individual clan cards
+    // - Invited members see only the spouse clans explicitly approved for them (allowedClanIds)
+    const mainLayout = computeFamilyLayout(mainPeople, { focalPersonId: anchorId });
+    const spouseNodes = mainLayout.nodes.filter(
+      (n) => n.isSpouseNode && (n.person.name || '').trim()
+    );
+
+    const visibleClanSpouses =
+      membership.role === 'owner'
+        ? spouseNodes.map((n) => n.person)
+        : (membership.allowedClanIds || [])
+            .map((fid) => people.find((p) => p.id === fid))
+            .filter(Boolean);
+
+    const seenFocalIds = new Set();
+    for (const sp of visibleClanSpouses) {
+      if (seenFocalIds.has(sp.id)) continue;
+      seenFocalIds.add(sp.id);
+
+      const clanPeople = buildClanSubgraph(people, sp.id);
+      const clanLabel = getClanLabel(sp.name);
+      cardEntries.push({
+        kind: 'clan',
+        tree,
+        membership,
+        ownerName,
+        memberCount,
+        pendingRequestsCount: 0,
+        title: `${clanLabel} 가계도`,
+        subtitle: `${displayName(sp)} 본가 · ${tree.title}에서 연결됨`,
+        peopleCount: clanPeople.length,
+        focalPersonId: sp.id,
+      });
+    }
+  }
+
+  if (cardEntries.length === 0) {
     dashTreeGrid.innerHTML = `
       <div class="empty-card" style="grid-column: 1 / -1; margin: 16px auto;">
         <h2>아직 참여 중인 가계도가 없습니다</h2>
@@ -1187,68 +1251,47 @@ async function renderDashboard() {
       </div>
     `;
   } else {
-    for (const item of myTrees) {
-      const { tree, membership, ownerName, memberCount, pendingRequestsCount } = item;
+    for (const entry of cardEntries) {
+      const { tree, membership, memberCount, pendingRequestsCount, kind, title, subtitle, peopleCount, focalPersonId } = entry;
       const card = document.createElement('div');
-      card.className = 'tree-card';
-
-      const allowedClans = (membership.allowedClanIds || [])
-        .map((fid) => {
-          const p = (tree.people || []).find((x) => x.id === fid);
-          return p ? { focalId: fid, label: getClanLabel(p.name), name: displayName(p) } : null;
-        })
-        .filter(Boolean);
-
-      const clanChipsHtml =
-        allowedClans.length > 0
-          ? `<div class="tree-card-clans">
-               ${allowedClans
-                 .map(
-                   (c) =>
-                     `<button type="button" class="clan-shortcut-chip" data-open-clan="${c.focalId}">🏠 ${escapeHtml(c.label)} (${escapeHtml(c.name)})</button>`
-                 )
-                 .join('')}
-             </div>`
-          : '';
+      card.className = `tree-card${kind === 'clan' ? ' clan-tree-card' : ''}`;
 
       const pendingBadge =
         pendingRequestsCount > 0
           ? `<span class="tab-count-badge" title="승인 대기 중인 열람 요청">${pendingRequestsCount}</span>`
           : '';
 
+      const clanTypeBadge =
+        kind === 'clan'
+          ? '<span class="role-badge clan">🏠 개별 가문</span>'
+          : `<span class="role-badge ${membership.role}">${getRoleLabel(membership.role)}</span>`;
+
       card.innerHTML = `
         <div class="tree-card-top">
           <div>
-            <div class="tree-card-title">${escapeHtml(tree.title)} ${pendingBadge}</div>
-            <div class="tree-card-desc">${escapeHtml(tree.description || `관리자: ${ownerName}`)}</div>
+            <div class="tree-card-title">${escapeHtml(title)} ${pendingBadge}</div>
+            <div class="tree-card-desc">${escapeHtml(subtitle)}</div>
           </div>
-          <span class="role-badge ${membership.role}">${getRoleLabel(membership.role)}</span>
+          ${clanTypeBadge}
         </div>
         <div class="tree-card-meta">
-          <span>👥 인물 ${(tree.people || []).length}명</span>
-          <span>🔐 멤버 ${memberCount}명</span>
+          <span>👥 인물 ${peopleCount}명</span>
+          ${kind === 'main' ? `<span>🔐 멤버 ${memberCount}명</span>` : `<span>권한: ${getRoleLabel(membership.role)}</span>`}
         </div>
-        ${clanChipsHtml}
         <div class="tree-card-actions">
-          <button type="button" class="btn btn-primary btn-sm" data-open-tree="${tree.id}" style="flex: 1;">
+          <button type="button" class="btn btn-primary btn-sm" data-open-entry style="flex: 1;">
             가계도 열기
           </button>
           ${
-            membership.role === 'owner'
+            kind === 'main' && membership.role === 'owner'
               ? `<button type="button" class="btn btn-ghost btn-sm danger-text" data-delete-tree="${tree.id}">삭제</button>`
               : ''
           }
         </div>
       `;
 
-      card.querySelector('[data-open-tree]').addEventListener('click', () => {
-        openTreeStudio(tree.id, null);
-      });
-
-      card.querySelectorAll('[data-open-clan]').forEach((chip) => {
-        chip.addEventListener('click', () => {
-          openTreeStudio(tree.id, chip.dataset.openClan);
-        });
+      card.querySelector('[data-open-entry]').addEventListener('click', () => {
+        openTreeStudio(tree.id, focalPersonId);
       });
 
       const delBtn = card.querySelector('[data-delete-tree]');

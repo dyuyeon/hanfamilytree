@@ -1697,6 +1697,15 @@ html, body {
   color: var(--text-muted);
 }
 
+.role-badge.clan {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.tree-card.clan-tree-card {
+  border-left: 4px solid #8b5cf6;
+}
+
 .tree-card-meta {
   display: flex;
   align-items: center;
