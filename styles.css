@@ -236,6 +236,7 @@ html, body {
   display: block;
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 
 .tree-svg.panning {
@@ -244,6 +245,10 @@ html, body {
 
 .tree-svg.select-mode {
   cursor: crosshair;
+}
+
+.person-node.marquee-hover {
+  filter: drop-shadow(0 0 8px rgba(37, 99, 235, 0.75));
 }
 
 /* Multi-Selection Floating Bar */

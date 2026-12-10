@@ -32,7 +32,9 @@ export class FamilyTreeRenderer {
     this.panStart = { x: 0, y: 0 };
     this.isSelecting = false;
     this.selectStart = { x: 0, y: 0 };
-    this.justDraggedMarquee = false;
+    this.selectCurrent = { x: 0, y: 0 };
+    this.didDragMarquee = false;
+    this.lastMarqueeEndTime = 0;
     this.lastLayout = null;
     this.selectedIds = new Set();
 
@@ -128,57 +130,74 @@ export class FamilyTreeRenderer {
     this.svg.appendChild(this.marqueeRect);
   }
 
-  bindInteractions() {
-    this.svg.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      const hitNode = e.target.closest('.person-node');
-      const useMarquee = this.interactionMode === 'select' || e.shiftKey;
+  getNodesInScreenRect(x1, y1, x2, y2) {
+    if (!this.lastLayout) return [];
+    const minSX = Math.min(x1, x2);
+    const maxSX = Math.max(x1, x2);
+    const minSY = Math.min(y1, y2);
+    const maxSY = Math.max(y1, y2);
 
-      if (useMarquee && (!hitNode || e.shiftKey || this.interactionMode === 'select')) {
-        // If clicking directly on a node in select mode without dragging, click handler still fires unless dragged
-        const rect = this.svg.getBoundingClientRect();
-        this.isSelecting = true;
-        this.justDraggedMarquee = false;
-        this.selectStart = {
-          x: e.clientX - rect.left,
-          y: e.clientY - rect.top,
-        };
-        this.marqueeRect.setAttribute('x', this.selectStart.x);
-        this.marqueeRect.setAttribute('y', this.selectStart.y);
-        this.marqueeRect.setAttribute('width', 0);
-        this.marqueeRect.setAttribute('height', 0);
-        this.svg.setPointerCapture(e.pointerId);
-        return;
+    const { x: tx, y: ty, scale } = this.transform;
+    const minWX = (minSX - tx) / scale;
+    const maxWX = (maxSX - tx) / scale;
+    const minWY = (minSY - ty) / scale;
+    const maxWY = (maxSY - ty) / scale;
+
+    const half = LAYOUT.NODE_SIZE / 2;
+    const matched = [];
+    for (const node of this.lastLayout.nodes) {
+      const overlapsX = node.x + half >= minWX && node.x - half <= maxWX;
+      const overlapsY = node.y + half >= minWY && node.y - half <= maxWY;
+      if (overlapsX && overlapsY) {
+        matched.push(node.person.id);
       }
+    }
+    return matched;
+  }
 
-      // Only pan when dragging background or edges
-      if (hitNode) return;
-      this.isPanning = true;
-      this.panStart = {
-        x: e.clientX - this.transform.x,
-        y: e.clientY - this.transform.y,
-      };
-      this.svg.classList.add('panning');
-      this.svg.setPointerCapture(e.pointerId);
+  updateMarqueePreview(matchedIds) {
+    const previewSet = new Set(matchedIds);
+    const nodeEls = this.nodesLayer.querySelectorAll('.person-node');
+    nodeEls.forEach((el) => {
+      const id = el.getAttribute('data-id');
+      el.classList.toggle('marquee-hover', previewSet.has(id));
     });
+  }
 
-    this.svg.addEventListener('pointermove', (e) => {
+  clearMarqueePreview() {
+    const nodeEls = this.nodesLayer.querySelectorAll('.person-node.marquee-hover');
+    nodeEls.forEach((el) => el.classList.remove('marquee-hover'));
+  }
+
+  bindInteractions() {
+    const handlePointerMove = (e) => {
       if (this.isSelecting) {
+        e.preventDefault();
         const rect = this.svg.getBoundingClientRect();
         const currX = e.clientX - rect.left;
         const currY = e.clientY - rect.top;
+        this.selectCurrent = { x: currX, y: currY };
+
         const x = Math.min(this.selectStart.x, currX);
         const y = Math.min(this.selectStart.y, currY);
         const w = Math.abs(currX - this.selectStart.x);
         const h = Math.abs(currY - this.selectStart.y);
 
         if (w > 4 || h > 4) {
-          this.justDraggedMarquee = true;
+          this.didDragMarquee = true;
           this.marqueeRect.setAttribute('visibility', 'visible');
           this.marqueeRect.setAttribute('x', x);
           this.marqueeRect.setAttribute('y', y);
           this.marqueeRect.setAttribute('width', w);
           this.marqueeRect.setAttribute('height', h);
+
+          const previewIds = this.getNodesInScreenRect(
+            this.selectStart.x,
+            this.selectStart.y,
+            currX,
+            currY
+          );
+          this.updateMarqueePreview(previewIds);
         }
         return;
       }
@@ -187,59 +206,85 @@ export class FamilyTreeRenderer {
       this.transform.x = e.clientX - this.panStart.x;
       this.transform.y = e.clientY - this.panStart.y;
       this.applyTransform();
-    });
+    };
 
-    const endInteraction = (e) => {
+    const handlePointerUp = () => {
       if (this.isSelecting) {
         this.isSelecting = false;
         this.marqueeRect.setAttribute('visibility', 'hidden');
+        this.clearMarqueePreview();
 
-        if (this.justDraggedMarquee && this.lastLayout) {
-          const rect = this.svg.getBoundingClientRect();
-          const currX = e.clientX - rect.left;
-          const currY = e.clientY - rect.top;
-          const minSX = Math.min(this.selectStart.x, currX);
-          const maxSX = Math.max(this.selectStart.x, currX);
-          const minSY = Math.min(this.selectStart.y, currY);
-          const maxSY = Math.max(this.selectStart.y, currY);
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
 
-          // Convert screen marquee rect to world coordinates
-          const { x: tx, y: ty, scale } = this.transform;
-          const minWX = (minSX - tx) / scale;
-          const maxWX = (maxSX - tx) / scale;
-          const minWY = (minSY - ty) / scale;
-          const maxWY = (maxSY - ty) / scale;
-
-          const half = LAYOUT.NODE_SIZE / 2;
-          const matched = [];
-          for (const node of this.lastLayout.nodes) {
-            const overlapsX = node.x + half >= minWX && node.x - half <= maxWX;
-            const overlapsY = node.y + half >= minWY && node.y - half <= maxWY;
-            if (overlapsX && overlapsY) {
-              matched.push(node.person.id);
-            }
-          }
-
+        if (this.didDragMarquee) {
+          this.lastMarqueeEndTime = performance.now();
+          const matched = this.getNodesInScreenRect(
+            this.selectStart.x,
+            this.selectStart.y,
+            this.selectCurrent.x,
+            this.selectCurrent.y
+          );
           if (this.onSelectionChange) {
             this.onSelectionChange(matched);
           }
-          setTimeout(() => {
-            this.justDraggedMarquee = false;
-          }, 0);
         }
+        this.didDragMarquee = false;
         return;
       }
 
-      if (!this.isPanning) return;
-      this.isPanning = false;
-      this.svg.classList.remove('panning');
+      if (this.isPanning) {
+        this.isPanning = false;
+        this.svg.classList.remove('panning');
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
+      }
     };
-    this.svg.addEventListener('pointerup', endInteraction);
-    this.svg.addEventListener('pointercancel', endInteraction);
 
-    // Click on empty background deselects
+    this.svg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const hitNode = e.target.closest('.person-node');
+      const useMarquee = this.interactionMode === 'select' || e.shiftKey;
+
+      if (useMarquee) {
+        e.preventDefault();
+        const rect = this.svg.getBoundingClientRect();
+        const startX = e.clientX - rect.left;
+        const startY = e.clientY - rect.top;
+        this.isSelecting = true;
+        this.didDragMarquee = false;
+        this.selectStart = { x: startX, y: startY };
+        this.selectCurrent = { x: startX, y: startY };
+        this.marqueeRect.setAttribute('x', startX);
+        this.marqueeRect.setAttribute('y', startY);
+        this.marqueeRect.setAttribute('width', 0);
+        this.marqueeRect.setAttribute('height', 0);
+
+        window.addEventListener('pointermove', handlePointerMove);
+        window.addEventListener('pointerup', handlePointerUp);
+        window.addEventListener('pointercancel', handlePointerUp);
+        return;
+      }
+
+      // Only pan when dragging background or edges
+      if (hitNode) return;
+      e.preventDefault();
+      this.isPanning = true;
+      this.panStart = {
+        x: e.clientX - this.transform.x,
+        y: e.clientY - this.transform.y,
+      };
+      this.svg.classList.add('panning');
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
+    });
+
+    // Click on empty background deselects (unless a marquee drag just completed)
     this.bgRect.addEventListener('click', () => {
-      if (this.justDraggedMarquee) return;
+      if (performance.now() - this.lastMarqueeEndTime < 150) return;
       if (this.onSelectionChange) {
         this.onSelectionChange([]);
       } else if (this.onSelectPerson) {
@@ -631,7 +676,7 @@ export class FamilyTreeRenderer {
 
       g.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (this.justDraggedMarquee) return;
+        if (performance.now() - this.lastMarqueeEndTime < 150) return;
         if ((e.metaKey || e.ctrlKey || e.shiftKey) && this.onSelectionChange) {
           const next = new Set(this.selectedIds);
           if (next.has(person.id)) next.delete(person.id);
