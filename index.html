@@ -4,13 +4,164 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>가족 관계도 스튜디오 | Family Tree</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
-  <div id="app-shell" class="app-shell">
+  <!-- =========================================================
+       SCREEN 1: 비로그인 랜딩 페이지
+       ========================================================= -->
+  <div id="screen-landing" class="landing-screen">
+    <header class="landing-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <span class="mini-sq"></span>
+          <span class="mini-line"></span>
+          <span class="mini-ci"></span>
+        </div>
+        <div>
+          <h1>가족 관계도 스튜디오</h1>
+        </div>
+      </div>
+      <div class="landing-header-right">
+        <span id="landing-mode-pill" class="env-pill">데모 모드</span>
+        <button id="btn-landing-login-top" class="btn btn-kakao btn-sm" type="button">
+          💬 카카오 로그인
+        </button>
+      </div>
+    </header>
+
+    <main class="landing-main">
+      <section class="landing-hero">
+        <div class="hero-badge">초대 기반 가족 공유 가계도</div>
+        <h2 class="hero-title">우리 가족의 이야기를 한눈에,<br />함께 만들고 안전하게 공유하세요</h2>
+        <p class="hero-desc">
+          카카오톡으로 간편하게 로그인하고, 초대받은 가계도만 안전하게 열람·편집할 수 있습니다.<br />
+          기준인을 선택하면 친가·외가·처가·시가 호칭까지 자동으로 계산해 드립니다.
+        </p>
+
+        <div id="landing-invite-notice" class="invite-notice hidden">
+          💌 초대 코드 <strong id="landing-invite-code"></strong> 로 초대되었습니다. 카카오 로그인 후 바로 가계도에 참여합니다!
+        </div>
+
+        <div class="hero-cta-row">
+          <button id="btn-kakao-login" class="btn btn-kakao btn-lg" type="button">
+            <span class="kakao-bubble" aria-hidden="true">💬</span>
+            카카오로 시작하기
+          </button>
+        </div>
+      </section>
+
+      <section class="landing-features">
+        <div class="feature-card">
+          <div class="feature-icon">
+            <span class="legend-shape male"></span>
+            <span class="legend-shape female"></span>
+          </div>
+          <h3>직관적인 그래프 편집</h3>
+          <p>남성은 파랑 네모, 여성은 분홍 동그라미, 사망자는 회색(故)으로 표시하며 얼굴 사진과 CSV 저장을 지원합니다.</p>
+        </div>
+
+        <div class="feature-card">
+          <div class="feature-icon">🏷️</div>
+          <h3>기준인 가족 호칭 자동 계산</h3>
+          <p>보기 모드에서 나를 클릭하면 할아버지·고모·외삼촌·고종사촌·처남·형수 등 호칭이 이름 아래 자동 표시됩니다.</p>
+        </div>
+
+        <div class="feature-card">
+          <div class="feature-icon">🔒</div>
+          <h3>배우자 가문 잠금 &amp; 승인</h3>
+          <p>초대받은 가계도의 배우자 본가는 기본 잠금되며, 관리자에게 열람 요청 후 승인되면 내 목록에 추가됩니다.</p>
+        </div>
+
+        <div class="feature-card">
+          <div class="feature-icon">🔗</div>
+          <h3>초대 링크 &amp; 코드 공유</h3>
+          <p>6자리 초대 코드나 링크로 가족을 초대하고, 보기 전용 또는 편집 가능 권한을 세밀하게 설정할 수 있습니다.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       SCREEN 2: 로그인 후 대시보드
+       ========================================================= -->
+  <div id="screen-dashboard" class="dashboard-screen hidden">
+    <header class="dash-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <span class="mini-sq"></span>
+          <span class="mini-line"></span>
+          <span class="mini-ci"></span>
+        </div>
+        <div>
+          <h1>가족 관계도 스튜디오</h1>
+          <p class="subtitle">내 가계도와 초대받은 가계도를 관리하세요</p>
+        </div>
+      </div>
+
+      <div class="dash-user-bar">
+        <span id="dash-env-pill" class="env-pill">데모 모드</span>
+        <div class="user-chip">
+          <span class="user-avatar-dot" id="dash-user-initial">한</span>
+          <span id="dash-user-name">사용자</span>
+        </div>
+        <button id="btn-switch-demo-user" class="btn btn-secondary btn-sm hidden" type="button" title="데모 계정 전환 (관리자 ↔ 초대받은 가족)">
+          계정 전환
+        </button>
+        <button id="btn-logout" class="btn btn-ghost btn-sm" type="button">로그아웃</button>
+      </div>
+    </header>
+
+    <main class="dash-main">
+      <!-- Action Bar: Create New Tree + Join via Invite Code -->
+      <section class="dash-action-row">
+        <div>
+          <h2>내 가계도 목록</h2>
+          <p class="dash-sub">가계도를 클릭해 열람하거나 편집하세요.</p>
+        </div>
+        <div class="dash-controls">
+          <form id="join-invite-form" class="join-invite-form" autocomplete="off">
+            <input type="text" id="input-join-code" placeholder="초대 코드 6자리 (예: HAN123)" maxlength="10" />
+            <button type="submit" class="btn btn-secondary">코드 참여</button>
+          </form>
+          <button id="btn-open-create-tree" class="btn btn-primary" type="button">
+            + 새 가계도 만들기
+          </button>
+        </div>
+      </section>
+
+      <!-- Tree Cards Grid -->
+      <section id="dash-tree-grid" class="dash-tree-grid"></section>
+
+      <!-- Admin Incoming Clan Access Requests -->
+      <section id="dash-incoming-section" class="dash-panel hidden">
+        <div class="dash-panel-header">
+          <h3>🔔 배우자 가계도 열람 요청함 <span id="dash-incoming-count" class="tab-count-badge">0</span></h3>
+          <p class="dash-sub">초대받은 가족이 잠긴 배우자 가계도 열람을 요청했습니다. 허용하면 해당 가족의 대시보드에 바로 추가됩니다.</p>
+        </div>
+        <div id="dash-incoming-list" class="request-list"></div>
+      </section>
+
+      <!-- My Outgoing Clan Access Requests -->
+      <section id="dash-outgoing-section" class="dash-panel hidden">
+        <div class="dash-panel-header">
+          <h3>📨 내가 보낸 열람 요청</h3>
+        </div>
+        <div id="dash-outgoing-list" class="request-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       SCREEN 3: 가계도 상세 스튜디오 (기존 화면 + 대시보드 복귀/초대)
+       ========================================================= -->
+  <div id="app-shell" class="app-shell hidden">
     <!-- Top Header -->
     <header class="topbar">
       <div class="topbar-left">
+        <button id="btn-back-dashboard" class="btn btn-secondary btn-sm" type="button" title="대시보드로 돌아가기">
+          ← 대시보드
+        </button>
         <div class="brand">
           <div class="brand-icon" aria-hidden="true">
             <span class="mini-sq"></span>
@@ -18,15 +169,22 @@
             <span class="mini-ci"></span>
           </div>
           <div>
-            <h1>가족 관계도 스튜디오</h1>
-            <p class="subtitle">사람 기준으로 배우자·자녀를 추가하고 CSV로 저장하세요</p>
+            <div class="studio-title-row">
+              <h1 id="studio-tree-title">가족 관계도 스튜디오</h1>
+              <span id="studio-role-badge" class="role-badge owner">관리자</span>
+            </div>
+            <p class="subtitle" id="studio-tree-sub">사람 기준으로 배우자·자녀를 추가하고 CSV로 저장하세요</p>
           </div>
         </div>
 
-        <div class="mode-switcher" role="group" aria-label="화면 모드 선택">
+        <div id="mode-switcher" class="mode-switcher" role="group" aria-label="화면 모드 선택">
           <button id="btn-mode-edit" class="mode-btn active" type="button">편집 모드</button>
           <button id="btn-mode-view" class="mode-btn" type="button">보기 모드</button>
         </div>
+
+        <button id="btn-open-invite" class="btn btn-secondary btn-sm" type="button" title="가족 초대 링크 및 코드 생성">
+          🔗 초대 / 공유
+        </button>
       </div>
 
       <!-- View Mode Kinship Reference Bar -->
@@ -354,9 +512,120 @@
     </div>
   </div>
 
+  <!-- Demo Kakao Account Picker Modal (when Supabase keys are not yet configured) -->
+  <div id="demo-login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3>💬 카카오 로그인 (데모 모드)</h3>
+          <p class="modal-desc">Supabase 키 설정 전 테스트용 계정을 선택해 로그인할 수 있습니다. 관리자와 초대받은 가족 계정을 전환해 보세요.</p>
+        </div>
+        <button type="button" id="btn-close-demo-login" class="icon-btn" aria-label="닫기">✕</button>
+      </div>
+      <div id="demo-account-list" class="modal-list"></div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-demo-login" class="btn btn-secondary">취소</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create New Tree Modal -->
+  <div id="create-tree-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3>새 가계도 만들기</h3>
+          <p class="modal-desc">새로운 가족 관계도를 만들고 가족들을 초대할 수 있습니다.</p>
+        </div>
+        <button type="button" id="btn-close-create-tree" class="icon-btn" aria-label="닫기">✕</button>
+      </div>
+      <form id="create-tree-form" class="modal-form" autocomplete="off">
+        <div class="form-group">
+          <label for="input-new-tree-title">가계도 이름</label>
+          <input type="text" id="input-new-tree-title" placeholder="예: 한씨 가문 가계도" required />
+        </div>
+        <div class="form-group">
+          <label for="input-new-tree-desc">간단한 설명 (선택)</label>
+          <input type="text" id="input-new-tree-desc" placeholder="예: 친가 가족 관계도" />
+        </div>
+        <label class="csv-option-toggle" style="padding: 4px 0;">
+          <input type="checkbox" id="chk-new-tree-sample" checked />
+          <span>예시 샘플 가족 데이터로 시작하기</span>
+        </label>
+        <div class="modal-footer" style="padding: 12px 0 0; border-top: 1px solid var(--border); gap: 8px;">
+          <button type="button" id="btn-cancel-create-tree" class="btn btn-secondary">취소</button>
+          <button type="submit" class="btn btn-primary">만들기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Invite / Share Modal -->
+  <div id="invite-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3>🔗 가족 초대 및 공유</h3>
+          <p class="modal-desc">초대 링크나 6자리 코드를 공유하면 카카오톡 로그인 후 이 가계도에 참여할 수 있습니다. (배우자 가계도는 기본 잠금됩니다)</p>
+        </div>
+        <button type="button" id="btn-close-invite" class="icon-btn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-form">
+        <div class="form-group">
+          <label>초대 권한 선택</label>
+          <div class="gender-segmented">
+            <label class="gender-option male">
+              <input type="radio" name="invite-role" value="viewer" checked />
+              <span>👁️ 보기 전용</span>
+            </label>
+            <label class="gender-option female">
+              <input type="radio" name="invite-role" value="editor" />
+              <span>✏️ 편집 가능</span>
+            </label>
+          </div>
+        </div>
+        <button type="button" id="btn-generate-invite" class="btn btn-primary" style="width: 100%;">
+          초대 코드 &amp; 링크 생성
+        </button>
+
+        <div id="invite-result-box" class="invite-result-box hidden">
+          <div class="invite-code-row">
+            <span>초대 코드</span>
+            <strong id="invite-result-code" class="invite-code-value">------</strong>
+            <button type="button" id="btn-copy-invite-code" class="btn btn-secondary btn-sm">코드 복사</button>
+          </div>
+          <div class="invite-url-row">
+            <input type="text" id="invite-result-url" readonly />
+            <button type="button" id="btn-copy-invite-url" class="btn btn-secondary btn-sm">링크 복사</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-done-invite" class="btn btn-secondary">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Locked Spouse Clan Access Request Modal -->
+  <div id="clan-lock-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="clan-lock-title">🔒 배우자 가계도 잠금</h3>
+          <p id="clan-lock-desc" class="modal-desc"></p>
+        </div>
+        <button type="button" id="btn-close-clan-lock" class="icon-btn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-footer" style="gap: 8px;">
+        <button type="button" id="btn-cancel-clan-lock" class="btn btn-secondary">닫기</button>
+        <button type="button" id="btn-send-clan-request" class="btn btn-primary">관리자에게 열람 요청 보내기</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="src/app.js?v=3"></script>
+  <script type="module" src="src/app.js?v=4"></script>
 </body>
 </html>

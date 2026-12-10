@@ -3,10 +3,22 @@ import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
 import { buildClanSubgraph, buildMainViewPeople, getClanLabel } from './layout.js';
 import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js';
+import { backend } from './backend.js';
+import { isSupabaseConfigured } from './config.js';
 
 const HOME_ANCHOR_KEY = 'hanfamilytree_home_anchor_v1';
+const PENDING_INVITE_KEY = 'hanfamilytree_pending_invite_v1';
 
 const store = new FamilyTreeStore();
+let currentUser = null;
+let currentTreeId = null;
+let currentTreeMeta = null;
+let currentMembership = null;
+let currentOwnerName = '';
+let suppressAutoSave = false;
+let saveDebounceTimer = null;
+let pendingLockRequest = null; // { focalPersonId, clanLabel }
+
 let appMode = 'edit'; // 'edit' | 'view'
 let kinshipRootId = null; // Reference person ("나") in View mode
 let selectedIds = new Set();
@@ -17,7 +29,68 @@ let clanFocalId = null; // null = main family view, string = focal person's clan
 let clanHistory = [];
 let toastTimer = null;
 
-// DOM references
+// Screen & Platform DOM references
+const screenLanding = document.getElementById('screen-landing');
+const screenDashboard = document.getElementById('screen-dashboard');
+const landingModePill = document.getElementById('landing-mode-pill');
+const landingInviteNotice = document.getElementById('landing-invite-notice');
+const landingInviteCodeEl = document.getElementById('landing-invite-code');
+const btnLandingLoginTop = document.getElementById('btn-landing-login-top');
+const btnKakaoLogin = document.getElementById('btn-kakao-login');
+
+const dashEnvPill = document.getElementById('dash-env-pill');
+const dashUserInitial = document.getElementById('dash-user-initial');
+const dashUserName = document.getElementById('dash-user-name');
+const btnSwitchDemoUser = document.getElementById('btn-switch-demo-user');
+const btnLogout = document.getElementById('btn-logout');
+const joinInviteForm = document.getElementById('join-invite-form');
+const inputJoinCode = document.getElementById('input-join-code');
+const btnOpenCreateTree = document.getElementById('btn-open-create-tree');
+const dashTreeGrid = document.getElementById('dash-tree-grid');
+const dashIncomingSection = document.getElementById('dash-incoming-section');
+const dashIncomingCount = document.getElementById('dash-incoming-count');
+const dashIncomingList = document.getElementById('dash-incoming-list');
+const dashOutgoingSection = document.getElementById('dash-outgoing-section');
+const dashOutgoingList = document.getElementById('dash-outgoing-list');
+
+const btnBackDashboard = document.getElementById('btn-back-dashboard');
+const studioTreeTitle = document.getElementById('studio-tree-title');
+const studioRoleBadge = document.getElementById('studio-role-badge');
+const studioTreeSub = document.getElementById('studio-tree-sub');
+const btnOpenInvite = document.getElementById('btn-open-invite');
+
+// Platform Modals
+const demoLoginModal = document.getElementById('demo-login-modal');
+const demoAccountList = document.getElementById('demo-account-list');
+const btnCloseDemoLogin = document.getElementById('btn-close-demo-login');
+const btnCancelDemoLogin = document.getElementById('btn-cancel-demo-login');
+
+const createTreeModal = document.getElementById('create-tree-modal');
+const createTreeForm = document.getElementById('create-tree-form');
+const inputNewTreeTitle = document.getElementById('input-new-tree-title');
+const inputNewTreeDesc = document.getElementById('input-new-tree-desc');
+const chkNewTreeSample = document.getElementById('chk-new-tree-sample');
+const btnCloseCreateTree = document.getElementById('btn-close-create-tree');
+const btnCancelCreateTree = document.getElementById('btn-cancel-create-tree');
+
+const inviteModal = document.getElementById('invite-modal');
+const btnCloseInvite = document.getElementById('btn-close-invite');
+const btnDoneInvite = document.getElementById('btn-done-invite');
+const btnGenerateInvite = document.getElementById('btn-generate-invite');
+const inviteResultBox = document.getElementById('invite-result-box');
+const inviteResultCode = document.getElementById('invite-result-code');
+const inviteResultUrl = document.getElementById('invite-result-url');
+const btnCopyInviteCode = document.getElementById('btn-copy-invite-code');
+const btnCopyInviteUrl = document.getElementById('btn-copy-invite-url');
+
+const clanLockModal = document.getElementById('clan-lock-modal');
+const clanLockTitle = document.getElementById('clan-lock-title');
+const clanLockDesc = document.getElementById('clan-lock-desc');
+const btnCloseClanLock = document.getElementById('btn-close-clan-lock');
+const btnCancelClanLock = document.getElementById('btn-cancel-clan-lock');
+const btnSendClanRequest = document.getElementById('btn-send-clan-request');
+
+// Studio DOM references
 const appShellEl = document.getElementById('app-shell');
 const btnModeEdit = document.getElementById('btn-mode-edit');
 const btnModeView = document.getElementById('btn-mode-view');
@@ -174,15 +247,46 @@ function setKinshipRoot(personId) {
   renderAll();
 }
 
+function isMainClanMember(personId) {
+  if (!personId || !homePersonId) return false;
+  if (personId === homePersonId) return true;
+  // Walk up from personId to see if they share ancestors with homePersonId (bloodline of main tree)
+  const mainSub = buildClanSubgraph(store.getAll(), homePersonId);
+  const entry = mainSub.find((p) => p.id === personId);
+  return Boolean(entry && entry.parentIds.length > 0);
+}
+
+function canUserAccessClan(personId) {
+  if (!currentMembership) return true;
+  if (currentMembership.role === 'owner') return true;
+  if (isMainClanMember(personId)) return true;
+  const allowed = currentMembership.allowedClanIds || [];
+  return allowed.includes(personId);
+}
+
 function openClanView(personId, { pushHistory = true } = {}) {
   const person = store.get(personId);
   if (!person) return;
+
+  // Enforce lock for invited members on unapproved spouse clans
+  if (!canUserAccessClan(personId)) {
+    const clanLabel = getClanLabel(person.name);
+    pendingLockRequest = { focalPersonId: personId, clanLabel };
+    clanLockTitle.textContent = `🔒 ${clanLabel} 잠금`;
+    clanLockDesc.textContent = `"${clanLabel} (${displayName(person)})" 가계도는 기본적으로 잠겨 있습니다. 관리자(${currentOwnerName || '관리자'})에게 열람 허용을 요청하시겠습니까? 허용되면 내 대시보드 목록에도 추가됩니다.`;
+    clanLockModal.classList.remove('hidden');
+    return;
+  }
 
   if (pushHistory && clanFocalId !== personId) {
     clanHistory.push(clanFocalId);
   }
   clanFocalId = personId;
-  setSelection([personId]);
+  if (appMode === 'edit') {
+    setSelection([personId]);
+  } else {
+    renderAll();
+  }
   requestAnimationFrame(() => renderer.fitToView());
   showToast(`${getClanLabel(person.name)} 가계도로 이동했습니다.`);
 }
@@ -528,7 +632,9 @@ function renderAll() {
   }
 
   let visiblePeople = allPeople;
-  const layoutOptions = {};
+  const layoutOptions = {
+    canAccessClan: (pid) => canUserAccessClan(pid),
+  };
 
   if (clanFocalId) {
     const focal = store.get(clanFocalId);
@@ -983,16 +1089,476 @@ btnZoomIn.addEventListener('click', () => renderer.zoomBy(1.2));
 btnZoomOut.addEventListener('click', () => renderer.zoomBy(0.82));
 btnZoomFit.addEventListener('click', () => renderer.fitToView());
 
-// Subscribe to store updates
+// Subscribe to store updates & auto-save to active tree in backend
 store.subscribe(() => {
   renderAll();
+  if (!suppressAutoSave && currentTreeId && currentMembership && currentMembership.role !== 'viewer') {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = setTimeout(() => {
+      backend.saveTreePeople(currentTreeId, store.getAll(), homePersonId).catch((err) => {
+        console.warn('가계도 자동 저장 실패:', err);
+      });
+    }, 250);
+  }
 });
 
-// Initialize app
-const loaded = store.loadFromStorage();
-if (!loaded) {
-  store.loadSampleData();
+// ============================================================
+// Platform Navigation: Landing -> Dashboard -> Studio
+// ============================================================
+function showScreen(screenName) {
+  screenLanding.classList.toggle('hidden', screenName !== 'landing');
+  screenDashboard.classList.toggle('hidden', screenName !== 'dashboard');
+  appShellEl.classList.toggle('hidden', screenName !== 'studio');
 }
-const firstId = store.getAll()[0]?.id || null;
-setSelection(firstId ? [firstId] : []);
-requestAnimationFrame(() => renderer.fitToView());
+
+function getRoleLabel(role) {
+  if (role === 'owner') return '관리자';
+  if (role === 'editor') return '편집 가능';
+  return '보기 전용';
+}
+
+function openDemoLoginModal() {
+  const accounts = backend.getDemoAccounts();
+  demoAccountList.innerHTML = '';
+  for (const acc of accounts) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'modal-person-item';
+    btn.innerHTML = `
+      <div class="modal-person-main">
+        <span class="user-avatar-dot">${escapeHtml(acc.nickname.charAt(0))}</span>
+        <div class="modal-person-meta">
+          <span class="modal-person-name">${escapeHtml(acc.nickname)}</span>
+          <span class="modal-person-sub">${escapeHtml(acc.badge || '카카오 데모 계정')}</span>
+        </div>
+      </div>
+      <span class="modal-select-tag">로그인</span>
+    `;
+    btn.addEventListener('click', async () => {
+      demoLoginModal.classList.add('hidden');
+      currentUser = await backend.signInWithKakao(acc.id);
+      await onAuthReady();
+    });
+    demoAccountList.appendChild(btn);
+  }
+  demoLoginModal.classList.remove('hidden');
+}
+
+async function handleKakaoLoginClick() {
+  if (isSupabaseConfigured()) {
+    try {
+      await backend.signInWithKakao();
+    } catch (err) {
+      showToast(err.message || '카카오 로그인 중 오류가 발생했습니다.');
+    }
+  } else {
+    openDemoLoginModal();
+  }
+}
+
+async function renderDashboard() {
+  if (!currentUser) {
+    showScreen('landing');
+    return;
+  }
+
+  showScreen('dashboard');
+  currentTreeId = null;
+  currentTreeMeta = null;
+  currentMembership = null;
+
+  dashUserName.textContent = currentUser.nickname;
+  dashUserInitial.textContent = currentUser.nickname.charAt(0) || '가';
+  btnSwitchDemoUser.classList.toggle('hidden', isSupabaseConfigured());
+
+  const [myTrees, incoming, outgoing] = await Promise.all([
+    backend.listMyTrees(),
+    backend.listIncomingRequests(),
+    backend.listOutgoingRequests(),
+  ]);
+
+  // 1. Render tree cards
+  dashTreeGrid.innerHTML = '';
+  if (myTrees.length === 0) {
+    dashTreeGrid.innerHTML = `
+      <div class="empty-card" style="grid-column: 1 / -1; margin: 16px auto;">
+        <h2>아직 참여 중인 가계도가 없습니다</h2>
+        <p>새 가계도를 만들거나, 가족에게 받은 6자리 초대 코드를 입력해 참여해 보세요.</p>
+      </div>
+    `;
+  } else {
+    for (const item of myTrees) {
+      const { tree, membership, ownerName, memberCount, pendingRequestsCount } = item;
+      const card = document.createElement('div');
+      card.className = 'tree-card';
+
+      const allowedClans = (membership.allowedClanIds || [])
+        .map((fid) => {
+          const p = (tree.people || []).find((x) => x.id === fid);
+          return p ? { focalId: fid, label: getClanLabel(p.name), name: displayName(p) } : null;
+        })
+        .filter(Boolean);
+
+      const clanChipsHtml =
+        allowedClans.length > 0
+          ? `<div class="tree-card-clans">
+               ${allowedClans
+                 .map(
+                   (c) =>
+                     `<button type="button" class="clan-shortcut-chip" data-open-clan="${c.focalId}">🏠 ${escapeHtml(c.label)} (${escapeHtml(c.name)})</button>`
+                 )
+                 .join('')}
+             </div>`
+          : '';
+
+      const pendingBadge =
+        pendingRequestsCount > 0
+          ? `<span class="tab-count-badge" title="승인 대기 중인 열람 요청">${pendingRequestsCount}</span>`
+          : '';
+
+      card.innerHTML = `
+        <div class="tree-card-top">
+          <div>
+            <div class="tree-card-title">${escapeHtml(tree.title)} ${pendingBadge}</div>
+            <div class="tree-card-desc">${escapeHtml(tree.description || `관리자: ${ownerName}`)}</div>
+          </div>
+          <span class="role-badge ${membership.role}">${getRoleLabel(membership.role)}</span>
+        </div>
+        <div class="tree-card-meta">
+          <span>👥 인물 ${(tree.people || []).length}명</span>
+          <span>🔐 멤버 ${memberCount}명</span>
+        </div>
+        ${clanChipsHtml}
+        <div class="tree-card-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-open-tree="${tree.id}" style="flex: 1;">
+            가계도 열기
+          </button>
+          ${
+            membership.role === 'owner'
+              ? `<button type="button" class="btn btn-ghost btn-sm danger-text" data-delete-tree="${tree.id}">삭제</button>`
+              : ''
+          }
+        </div>
+      `;
+
+      card.querySelector('[data-open-tree]').addEventListener('click', () => {
+        openTreeStudio(tree.id, null);
+      });
+
+      card.querySelectorAll('[data-open-clan]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          openTreeStudio(tree.id, chip.dataset.openClan);
+        });
+      });
+
+      const delBtn = card.querySelector('[data-delete-tree]');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          if (!confirm(`"${tree.title}" 가계도를 삭제하시겠습니까?`)) return;
+          await backend.deleteTree(tree.id);
+          showToast('가계도를 삭제했습니다.');
+          renderDashboard();
+        });
+      }
+
+      dashTreeGrid.appendChild(card);
+    }
+  }
+
+  // 2. Render incoming requests (for tree owners)
+  const pendingIncoming = incoming.filter((r) => r.status === 'pending');
+  dashIncomingSection.classList.toggle('hidden', pendingIncoming.length === 0);
+  dashIncomingCount.textContent = String(pendingIncoming.length);
+  dashIncomingList.innerHTML = '';
+
+  for (const req of pendingIncoming) {
+    const row = document.createElement('div');
+    row.className = 'request-item';
+    row.innerHTML = `
+      <div>
+        <div class="request-item-text">
+          <strong>${escapeHtml(req.requesterName)}</strong>님이
+          <strong>[${escapeHtml(req.treeTitle)}]</strong>의
+          <strong>${escapeHtml(req.clanLabel)}</strong> 열람을 요청했습니다.
+        </div>
+        <div class="request-item-sub">허용 시 요청자의 대시보드에 해당 가문 가계도가 추가됩니다.</div>
+      </div>
+      <div class="request-item-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-approve="${req.id}">✓ 허용</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-reject="${req.id}">✕ 거절</button>
+      </div>
+    `;
+    row.querySelector('[data-approve]').addEventListener('click', async () => {
+      await backend.resolveClanRequest(req.id, true);
+      showToast(`${req.requesterName}님의 ${req.clanLabel} 열람을 허용했습니다.`);
+      renderDashboard();
+    });
+    row.querySelector('[data-reject]').addEventListener('click', async () => {
+      await backend.resolveClanRequest(req.id, false);
+      showToast('요청을 거절했습니다.');
+      renderDashboard();
+    });
+    dashIncomingList.appendChild(row);
+  }
+
+  // 3. Render outgoing requests
+  dashOutgoingSection.classList.toggle('hidden', outgoing.length === 0);
+  dashOutgoingList.innerHTML = '';
+  for (const req of outgoing) {
+    const statusLabel =
+      req.status === 'approved' ? '✓ 허용됨' : req.status === 'rejected' ? '✕ 거절됨' : '⏳ 승인 대기 중';
+    const statusClass =
+      req.status === 'approved' ? 'pill-alive' : req.status === 'rejected' ? 'pill-deceased' : 'pill-male';
+    const row = document.createElement('div');
+    row.className = 'request-item';
+    row.innerHTML = `
+      <div>
+        <div class="request-item-text">
+          <strong>[${escapeHtml(req.treeTitle)}]</strong> · ${escapeHtml(req.clanLabel)} 열람 요청
+        </div>
+      </div>
+      <span class="pill ${statusClass}">${statusLabel}</span>
+    `;
+    dashOutgoingList.appendChild(row);
+  }
+}
+
+async function openTreeStudio(treeId, initialClanFocalId = null) {
+  try {
+    const { tree, membership, ownerName } = await backend.getTree(treeId);
+    currentTreeId = tree.id;
+    currentTreeMeta = tree;
+    currentMembership = membership;
+    currentOwnerName = ownerName;
+
+    suppressAutoSave = true;
+    store.replaceAll(tree.people || []);
+    suppressAutoSave = false;
+
+    setHomePersonId(tree.homePersonId || store.getAll()[0]?.id || null);
+    clanFocalId = initialClanFocalId && canUserAccessClan(initialClanFocalId) ? initialClanFocalId : null;
+    clanHistory = [];
+    kinshipRootId = null;
+
+    studioTreeTitle.textContent = tree.title;
+    studioRoleBadge.textContent = getRoleLabel(membership.role);
+    studioRoleBadge.className = `role-badge ${membership.role}`;
+    studioTreeSub.textContent =
+      membership.role === 'viewer'
+        ? '보기 전용 권한 · 기준인을 클릭해 호칭을 확인하세요'
+        : '사람 기준으로 배우자·자녀를 추가하고 공유하세요';
+
+    const canEdit = membership.role === 'owner' || membership.role === 'editor';
+    btnModeEdit.classList.toggle('hidden', !canEdit);
+    btnOpenInvite.classList.toggle('hidden', !canEdit);
+
+    showScreen('studio');
+
+    const firstId = clanFocalId || store.getAll()[0]?.id || null;
+    if (canEdit) {
+      setAppMode('edit');
+      setSelection(firstId ? [firstId] : []);
+    } else {
+      setAppMode('view');
+      setKinshipRoot(null);
+    }
+
+    requestAnimationFrame(() => renderer.fitToView());
+  } catch (err) {
+    showToast(err.message || '가계도를 열 수 없습니다.');
+    renderDashboard();
+  }
+}
+
+async function processPendingInviteIfAny() {
+  let code = null;
+  try {
+    code = sessionStorage.getItem(PENDING_INVITE_KEY);
+    if (code) sessionStorage.removeItem(PENDING_INVITE_KEY);
+  } catch {
+    // ignore
+  }
+  if (!code) return false;
+
+  try {
+    const { tree } = await backend.acceptInvite(code);
+    showToast(`초대 코드(${code})로 "${tree.title}" 가계도에 참여했습니다!`);
+    await openTreeStudio(tree.id, null);
+    return true;
+  } catch (err) {
+    showToast(err.message || '초대 코드 처리에 실패했습니다.');
+    return false;
+  }
+}
+
+async function onAuthReady() {
+  if (!currentUser) {
+    showScreen('landing');
+    return;
+  }
+  const openedInvited = await processPendingInviteIfAny();
+  if (!openedInvited) {
+    await renderDashboard();
+  }
+}
+
+// --- Platform UI Event Listeners ---
+btnKakaoLogin.addEventListener('click', handleKakaoLoginClick);
+btnLandingLoginTop.addEventListener('click', handleKakaoLoginClick);
+btnCloseDemoLogin.addEventListener('click', () => demoLoginModal.classList.add('hidden'));
+btnCancelDemoLogin.addEventListener('click', () => demoLoginModal.classList.add('hidden'));
+btnSwitchDemoUser.addEventListener('click', openDemoLoginModal);
+
+btnLogout.addEventListener('click', async () => {
+  await backend.signOut();
+  currentUser = null;
+  currentTreeId = null;
+  showScreen('landing');
+  showToast('로그아웃되었습니다.');
+});
+
+btnBackDashboard.addEventListener('click', async () => {
+  if (currentTreeId && currentMembership && currentMembership.role !== 'viewer') {
+    await backend.saveTreePeople(currentTreeId, store.getAll(), homePersonId);
+  }
+  await renderDashboard();
+});
+
+// Create Tree Modal
+btnOpenCreateTree.addEventListener('click', () => {
+  inputNewTreeTitle.value = '';
+  inputNewTreeDesc.value = '';
+  chkNewTreeSample.checked = true;
+  createTreeModal.classList.remove('hidden');
+  inputNewTreeTitle.focus();
+});
+btnCloseCreateTree.addEventListener('click', () => createTreeModal.classList.add('hidden'));
+btnCancelCreateTree.addEventListener('click', () => createTreeModal.classList.add('hidden'));
+
+createTreeForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const { tree } = await backend.createTree({
+      title: inputNewTreeTitle.value,
+      description: inputNewTreeDesc.value,
+      useSample: chkNewTreeSample.checked,
+    });
+    createTreeModal.classList.add('hidden');
+    showToast(`"${tree.title}" 가계도를 생성했습니다.`);
+    await openTreeStudio(tree.id, null);
+  } catch (err) {
+    showToast(err.message || '가계도 생성에 실패했습니다.');
+  }
+});
+
+// Join by Invite Code
+joinInviteForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = inputJoinCode.value.trim();
+  if (!code) return;
+  try {
+    const { tree } = await backend.acceptInvite(code);
+    inputJoinCode.value = '';
+    showToast(`"${tree.title}" 가계도에 참여했습니다!`);
+    await renderDashboard();
+  } catch (err) {
+    showToast(err.message || '초대 코드 참여에 실패했습니다.');
+  }
+});
+
+// Invite Modal
+btnOpenInvite.addEventListener('click', () => {
+  inviteResultBox.classList.add('hidden');
+  inviteModal.classList.remove('hidden');
+});
+btnCloseInvite.addEventListener('click', () => inviteModal.classList.add('hidden'));
+btnDoneInvite.addEventListener('click', () => inviteModal.classList.add('hidden'));
+
+btnGenerateInvite.addEventListener('click', async () => {
+  if (!currentTreeId) return;
+  const roleInput = document.querySelector('input[name="invite-role"]:checked');
+  const role = roleInput ? roleInput.value : 'viewer';
+  try {
+    const invite = await backend.createInvite(currentTreeId, role);
+    inviteResultCode.textContent = invite.code;
+    inviteResultUrl.value = invite.url;
+    inviteResultBox.classList.remove('hidden');
+    showToast(`초대 코드(${invite.code})가 생성되었습니다.`);
+  } catch (err) {
+    showToast(err.message || '초대 생성에 실패했습니다.');
+  }
+});
+
+btnCopyInviteCode.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(inviteResultCode.textContent);
+    showToast('초대 코드를 복사했습니다.');
+  } catch {
+    showToast(`초대 코드: ${inviteResultCode.textContent}`);
+  }
+});
+
+btnCopyInviteUrl.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(inviteResultUrl.value);
+    showToast('초대 링크를 복사했습니다.');
+  } catch {
+    inviteResultUrl.select();
+    showToast('초대 링크를 선택했습니다.');
+  }
+});
+
+// Locked Spouse Clan Modal
+btnCloseClanLock.addEventListener('click', () => clanLockModal.classList.add('hidden'));
+btnCancelClanLock.addEventListener('click', () => clanLockModal.classList.add('hidden'));
+
+btnSendClanRequest.addEventListener('click', async () => {
+  if (!pendingLockRequest || !currentTreeId) return;
+  try {
+    await backend.requestClanAccess(
+      currentTreeId,
+      pendingLockRequest.focalPersonId,
+      pendingLockRequest.clanLabel
+    );
+    clanLockModal.classList.add('hidden');
+    pendingLockRequest = null;
+    showToast('관리자에게 열람 허용 요청을 보냈습니다!');
+  } catch (err) {
+    clanLockModal.classList.add('hidden');
+    showToast(err.message || '열람 요청 중 오류가 발생했습니다.');
+  }
+});
+
+// ============================================================
+// Bootstrap App
+// ============================================================
+async function bootstrap() {
+  const isLive = isSupabaseConfigured();
+  const pillLabel = isLive ? 'Supabase 연동' : '로컬 데모 모드';
+  landingModePill.textContent = pillLabel;
+  landingModePill.classList.toggle('live', isLive);
+  dashEnvPill.textContent = pillLabel;
+  dashEnvPill.classList.toggle('live', isLive);
+
+  // Capture ?invite=CODE from URL if present
+  const params = new URLSearchParams(window.location.search);
+  const urlInvite = params.get('invite');
+  if (urlInvite) {
+    const cleanCode = urlInvite.trim().toUpperCase();
+    try {
+      sessionStorage.setItem(PENDING_INVITE_KEY, cleanCode);
+    } catch {
+      // ignore
+    }
+    landingInviteCodeEl.textContent = cleanCode;
+    landingInviteNotice.classList.remove('hidden');
+    params.delete('invite');
+    const cleanUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+    window.history.replaceState({}, '', cleanUrl);
+  }
+
+  currentUser = await backend.init();
+  await onAuthReady();
+}
+
+bootstrap();

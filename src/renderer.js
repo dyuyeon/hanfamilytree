@@ -367,6 +367,9 @@ export class FamilyTreeRenderer {
       : new Set(Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []);
     this.kinshipMap = layoutOptions.kinshipMap || null;
     this.kinshipRootId = layoutOptions.kinshipRootId || null;
+    this.canAccessClan = typeof layoutOptions.canAccessClan === 'function'
+      ? layoutOptions.canAccessClan
+      : () => true;
     const layout = computeFamilyLayout(people, layoutOptions);
     this.lastLayout = layout;
 
@@ -732,27 +735,31 @@ export class FamilyTreeRenderer {
         }
       }
 
-      // House button below spouses to jump to their natal clan family tree
+      // House button below spouses to jump to their natal clan family tree (or lock icon if restricted)
       if (node.isSpouseNode) {
+        const isUnlocked = this.canAccessClan(person.id);
         const surname = isUnknownName ? '가문' : getSurname(person.name);
         const shortLabel = isUnknownName
           ? '가문'
           : /^[가-힣]+$/.test(surname)
             ? `${surname}씨`
             : surname.slice(0, 5);
-        const btnW = Math.max(54, shortLabel.length * 10 + 28);
+        const btnW = Math.max(56, shortLabel.length * 10 + 28);
         const btnH = 22;
         const btnY = half + 46;
 
         const homeBtn = svgEl('g', {
-          class: 'spouse-home-btn',
+          class: `spouse-home-btn${isUnlocked ? '' : ' locked'}`,
           transform: `translate(0, ${btnY})`,
           'data-clan-person-id': person.id,
+          'data-clan-locked': isUnlocked ? 'false' : 'true',
           style: 'cursor: pointer;',
         });
 
         const titleEl = svgEl('title');
-        titleEl.textContent = `${getClanLabel(person.name)} 가계도로 이동`;
+        titleEl.textContent = isUnlocked
+          ? `${getClanLabel(person.name)} 가계도로 이동`
+          : `${getClanLabel(person.name)} (잠금) · 클릭하여 관리자에게 열람 요청`;
         homeBtn.appendChild(titleEl);
 
         homeBtn.appendChild(
@@ -763,32 +770,47 @@ export class FamilyTreeRenderer {
             height: btnH,
             rx: 11,
             ry: 11,
-            fill: '#FFFFFF',
-            stroke: '#CBD5E1',
+            fill: isUnlocked ? '#FFFFFF' : '#FFFBEB',
+            stroke: isUnlocked ? '#CBD5E1' : '#F59E0B',
             'stroke-width': 1.25,
           })
         );
 
-        // Crisp minimalist house icon on the left side of the pill
         const iconX = -btnW / 2 + 12;
         const iconY = btnH / 2;
-        const houseIcon = svgEl('g', {
-          transform: `translate(${iconX}, ${iconY})`,
-          fill: 'none',
-          stroke: '#475569',
-          'stroke-width': 1.5,
-          'stroke-linecap': 'round',
-          'stroke-linejoin': 'round',
-        });
-        houseIcon.appendChild(svgEl('path', { d: 'M -5 0.5 L 0 -4.2 L 5 0.5' }));
-        houseIcon.appendChild(svgEl('path', { d: 'M -3.5 -0.5 L -3.5 4.2 L 3.5 4.2 L 3.5 -0.5' }));
-        homeBtn.appendChild(houseIcon);
+        if (isUnlocked) {
+          // Crisp minimalist house icon
+          const houseIcon = svgEl('g', {
+            transform: `translate(${iconX}, ${iconY})`,
+            fill: 'none',
+            stroke: '#475569',
+            'stroke-width': 1.5,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          });
+          houseIcon.appendChild(svgEl('path', { d: 'M -5 0.5 L 0 -4.2 L 5 0.5' }));
+          houseIcon.appendChild(svgEl('path', { d: 'M -3.5 -0.5 L -3.5 4.2 L 3.5 4.2 L 3.5 -0.5' }));
+          homeBtn.appendChild(houseIcon);
+        } else {
+          // Crisp padlock icon for locked spouse clan
+          const lockIcon = svgEl('g', {
+            transform: `translate(${iconX}, ${iconY})`,
+            fill: 'none',
+            stroke: '#D97706',
+            'stroke-width': 1.5,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          });
+          lockIcon.appendChild(svgEl('rect', { x: -3.8, y: -0.5, width: 7.6, height: 5.2, rx: 1.2 }));
+          lockIcon.appendChild(svgEl('path', { d: 'M -2.2 -0.5 L -2.2 -2.6 A 2.2 2.2 0 0 1 2.2 -2.6 L 2.2 -0.5' }));
+          homeBtn.appendChild(lockIcon);
+        }
 
         const homeLabel = svgEl('text', {
           x: 7,
           y: btnH / 2 + 3.8,
           'text-anchor': 'middle',
-          fill: '#334155',
+          fill: isUnlocked ? '#334155' : '#B45309',
           'font-size': 10.5,
           'font-weight': 700,
         });
