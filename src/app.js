@@ -2,10 +2,13 @@ import { FamilyTreeStore } from './model.js';
 import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
 import { buildClanSubgraph, buildMainViewPeople, getClanLabel } from './layout.js';
+import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js';
 
 const HOME_ANCHOR_KEY = 'hanfamilytree_home_anchor_v1';
 
 const store = new FamilyTreeStore();
+let appMode = 'edit'; // 'edit' | 'view'
+let kinshipRootId = null; // Reference person ("나") in View mode
 let selectedIds = new Set();
 let selectedId = null;
 let selectModeActive = false;
@@ -15,6 +18,16 @@ let clanHistory = [];
 let toastTimer = null;
 
 // DOM references
+const appShellEl = document.getElementById('app-shell');
+const btnModeEdit = document.getElementById('btn-mode-edit');
+const btnModeView = document.getElementById('btn-mode-view');
+const viewKinshipBar = document.getElementById('view-kinship-bar');
+const viewKinshipText = document.getElementById('view-kinship-text');
+const btnClearKinship = document.getElementById('btn-clear-kinship');
+const unknownCountBadge = document.getElementById('unknown-count-badge');
+const unknownTotalCount = document.getElementById('unknown-total-count');
+const unknownListEl = document.getElementById('unknown-list');
+
 const svgEl = document.getElementById('tree-svg');
 const emptyStateEl = document.getElementById('empty-state');
 const clanBannerEl = document.getElementById('clan-banner');
@@ -107,15 +120,59 @@ function showToast(message) {
 
 const renderer = new FamilyTreeRenderer(svgEl, {
   onSelectPerson(id) {
+    if (appMode === 'view') {
+      setKinshipRoot(id);
+      return;
+    }
     selectPerson(id);
   },
   onSelectionChange(ids) {
+    if (appMode === 'view') {
+      if (!ids || ids.length === 0) setKinshipRoot(null);
+      else setKinshipRoot(ids[0]);
+      return;
+    }
     setSelection(ids);
   },
   onOpenClan(personId) {
     openClanView(personId);
   },
 });
+
+function setAppMode(mode) {
+  appMode = mode === 'view' ? 'view' : 'edit';
+  const isView = appMode === 'view';
+
+  appShellEl.classList.toggle('view-mode', isView);
+  btnModeEdit.classList.toggle('active', !isView);
+  btnModeView.classList.toggle('active', isView);
+  viewKinshipBar.classList.toggle('hidden', !isView);
+
+  if (isView) {
+    if (selectModeActive) toggleSelectMode(false);
+    // If a person was selected in Edit mode, adopt them as initial reference person
+    if (!kinshipRootId && selectedId && store.get(selectedId)) {
+      kinshipRootId = selectedId;
+    }
+    multiSelectBarEl.classList.add('hidden');
+  }
+
+  renderAll();
+  requestAnimationFrame(() => renderer.fitToView());
+}
+
+function setKinshipRoot(personId) {
+  if (personId && store.get(personId)) {
+    kinshipRootId = personId;
+    selectedIds = new Set([personId]);
+    selectedId = personId;
+  } else {
+    kinshipRootId = null;
+    selectedIds = new Set();
+    selectedId = null;
+  }
+  renderAll();
+}
 
 function openClanView(personId, { pushHistory = true } = {}) {
   const person = store.get(personId);
@@ -305,10 +362,10 @@ function renderInspector() {
   }
 
   // Relation summary
-  const spouses = store.getSpouses(person.id).map((s) => `${s.name}(${s.id})`);
-  const parents = store.getParents(person.id).map((p) => `${p.name}(${p.id})`);
-  const otherSiblings = siblings.filter((s) => s.id !== person.id).map((s) => `${s.name}(${s.id})`);
-  const children = store.getChildren(person.id).map((c) => `${c.name}(${c.id})`);
+  const spouses = store.getSpouses(person.id).map((s) => `${displayName(s)}(${s.id})`);
+  const parents = store.getParents(person.id).map((p) => `${displayName(p)}(${p.id})`);
+  const otherSiblings = siblings.filter((s) => s.id !== person.id).map((s) => `${displayName(s)}(${s.id})`);
+  const children = store.getChildren(person.id).map((c) => `${displayName(c)}(${c.id})`);
 
   relationSummaryEl.innerHTML = `
     <div><strong>배우자:</strong> ${spouses.length ? spouses.join(', ') : '없음'}</div>
@@ -316,6 +373,63 @@ function renderInspector() {
     <div><strong>형제/자매:</strong> ${otherSiblings.length ? otherSiblings.join(', ') : '없음'}</div>
     <div><strong>자녀:</strong> ${children.length ? children.join(', ') : '없음'}</div>
   `;
+}
+
+function displayName(person) {
+  if (!person) return '';
+  const trimmed = (person.name || '').trim();
+  return trimmed || '(이름 미상)';
+}
+
+function renderUnknownList() {
+  const allPeople = store.getAll();
+  const unknowns = allPeople.filter((p) => !(p.name || '').trim());
+
+  unknownTotalCount.textContent = String(unknowns.length);
+  unknownCountBadge.textContent = String(unknowns.length);
+  unknownCountBadge.classList.toggle('hidden', unknowns.length === 0);
+
+  unknownListEl.innerHTML = '';
+  if (unknowns.length === 0) {
+    unknownListEl.innerHTML =
+      '<div class="unknown-empty">이름이 비어 있는 인물이 없습니다.<br/>인물 편집에서 이름을 비워두면 이곳에 표시됩니다.</div>';
+    return;
+  }
+
+  for (const p of unknowns) {
+    const clue = buildUnknownPersonClue(allPeople, p.id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'unknown-card';
+
+    const shapeClass = p.isDeceased ? 'deceased' : p.gender === 'F' ? 'female' : 'male';
+    const subParts = [p.id, p.gender === 'M' ? '남성' : '여성', p.isDeceased ? '故 사망' : '', p.note].filter(Boolean);
+
+    btn.innerHTML = `
+      <div class="unknown-card-main">
+        <span class="legend-shape ${shapeClass}"></span>
+        <div class="unknown-card-info">
+          <span class="unknown-card-clue">${escapeHtml(clue)}</span>
+          <span class="unknown-card-sub">${escapeHtml(subParts.join(' · '))}</span>
+        </div>
+      </div>
+      <span class="legend-unknown-badge">?</span>
+    `;
+
+    btn.addEventListener('click', () => {
+      // If currently in a clan view that doesn't include this person, exit clan view so user sees them
+      if (clanFocalId) {
+        const sub = buildClanSubgraph(store.getAll(), clanFocalId);
+        if (!sub.some((x) => x.id === p.id)) {
+          clanFocalId = null;
+          clanHistory = [];
+        }
+      }
+      selectPerson(p.id, { focusName: true });
+    });
+
+    unknownListEl.appendChild(btn);
+  }
 }
 
 function renderDataTable() {
@@ -328,15 +442,20 @@ function renderDataTable() {
     if (selectedIds.has(p.id)) tr.classList.add('selected-row');
 
     const spouseNames = p.spouseIds
-      .map((sid) => store.get(sid)?.name || sid)
+      .map((sid) => displayName(store.get(sid)) || sid)
       .join(', ');
     const parentNames = p.parentIds
-      .map((pid) => store.get(pid)?.name || pid)
+      .map((pid) => displayName(store.get(pid)) || pid)
       .join(', ');
+
+    const isBlank = !(p.name || '').trim();
+    const nameHtml = isBlank
+      ? '<span style="color:#d97706;font-weight:700;">? 미상</span>'
+      : `<strong>${escapeHtml(p.name)}</strong>`;
 
     tr.innerHTML = `
       <td><code>${p.id}</code></td>
-      <td><strong>${escapeHtml(p.name)}</strong></td>
+      <td>${nameHtml}</td>
       <td>
         <span class="pill ${p.gender === 'F' ? 'pill-female' : 'pill-male'}">
           ${p.gender === 'F' ? '● 여' : '■ 남'}
@@ -404,6 +523,9 @@ function renderAll() {
     clanFocalId = null;
     clanHistory = [];
   }
+  if (kinshipRootId && !store.get(kinshipRootId)) {
+    kinshipRootId = null;
+  }
 
   let visiblePeople = allPeople;
   const layoutOptions = {};
@@ -415,7 +537,7 @@ function renderAll() {
 
     clanBannerEl.classList.remove('hidden');
     clanBannerTitle.textContent = `🏠 ${getClanLabel(focal.name)}`;
-    clanBannerSub.textContent = `${focal.name} 본가 및 이하 가족`;
+    clanBannerSub.textContent = `${displayName(focal)} 본가 및 이하 가족`;
     btnClanBack.classList.toggle('hidden', clanHistory.length === 0);
   } else {
     const anchorId = resolveHomePersonId(allPeople);
@@ -426,9 +548,27 @@ function renderAll() {
     clanBannerEl.classList.add('hidden');
   }
 
-  renderer.render(visiblePeople, selectedIds, layoutOptions);
-  renderInspector();
-  renderDataTable();
+  // In View mode, compute Korean kinship labels from the full CSV/store graph
+  if (appMode === 'view') {
+    if (kinshipRootId && store.get(kinshipRootId)) {
+      const rootPerson = store.get(kinshipRootId);
+      layoutOptions.kinshipMap = computeKinshipMap(allPeople, kinshipRootId);
+      layoutOptions.kinshipRootId = kinshipRootId;
+      viewKinshipText.textContent = `기준인: ${displayName(rootPerson)} (나) · 다른 인물을 클릭하면 기준인이 바뀝니다`;
+      btnClearKinship.classList.remove('hidden');
+    } else {
+      viewKinshipText.textContent = '그래프에서 기준인을 클릭하면 가족 호칭이 표시됩니다';
+      btnClearKinship.classList.add('hidden');
+    }
+  }
+
+  const activeHighlightIds = appMode === 'view' ? (kinshipRootId ? new Set([kinshipRootId]) : new Set()) : selectedIds;
+  renderer.render(visiblePeople, activeHighlightIds, layoutOptions);
+  if (appMode === 'edit') {
+    renderInspector();
+    renderUnknownList();
+    renderDataTable();
+  }
 }
 
 /**
@@ -710,8 +850,8 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Delete / Backspace shortcut to delete selected person(s) when not typing in an input
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !activeLinkMode && selectedIds.size > 0) {
+  // Delete / Backspace shortcut to delete selected person(s) when not typing in an input (Edit mode only)
+  if (appMode === 'edit' && (e.key === 'Delete' || e.key === 'Backspace') && !activeLinkMode && selectedIds.size > 0) {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
     e.preventDefault();
@@ -719,6 +859,9 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+btnModeEdit.addEventListener('click', () => setAppMode('edit'));
+btnModeView.addEventListener('click', () => setAppMode('view'));
+btnClearKinship.addEventListener('click', () => setKinshipRoot(null));
 btnToggleSelectMode.addEventListener('click', () => toggleSelectMode());
 btnBatchDelete.addEventListener('click', deleteSelectedPeople);
 btnPanelBatchDelete.addEventListener('click', deleteSelectedPeople);

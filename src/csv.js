@@ -162,7 +162,7 @@ export function parseCsvToPeople(csvText) {
 
     people.push({
       id,
-      name: getCol(r, 'name') || '이름 없음',
+      name: getCol(r, 'name'),
       gender,
       isDeceased,
       birthYear: getCol(r, 'birth_year'),

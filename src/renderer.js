@@ -365,6 +365,8 @@ export class FamilyTreeRenderer {
     this.selectedIds = selectedIds instanceof Set
       ? selectedIds
       : new Set(Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []);
+    this.kinshipMap = layoutOptions.kinshipMap || null;
+    this.kinshipRootId = layoutOptions.kinshipRootId || null;
     const layout = computeFamilyLayout(people, layoutOptions);
     this.lastLayout = layout;
 
@@ -617,9 +619,12 @@ export class FamilyTreeRenderer {
         );
       }
 
-      // Deceased "故" badge
+      const isUnknownName = !(person.name || '').trim();
+
+      // Deceased "故" badge (moves to top-left if unknown-name "?" badge is also shown at top-right)
       if (isDeceased) {
-        const badgeG = svgEl('g', { transform: `translate(${half - 8}, ${-half + 8})` });
+        const badgeX = isUnknownName ? -half + 8 : half - 8;
+        const badgeG = svgEl('g', { transform: `translate(${badgeX}, ${-half + 8})` });
         badgeG.appendChild(
           svgEl('circle', {
             cx: 0,
@@ -643,43 +648,98 @@ export class FamilyTreeRenderer {
         g.appendChild(badgeG);
       }
 
-      // Name label below shape
-      const nameText = svgEl('text', {
-        x: 0,
-        y: half + 20,
-        'text-anchor': 'middle',
-        fill: nameColor,
-        'font-size': 14,
-        'font-weight': 700,
-        class: 'node-name-label',
-      });
-      nameText.textContent = person.name;
-      g.appendChild(nameText);
-
-      // Sub-label (years or note)
-      const years =
-        person.birthYear || person.deathYear
-          ? `${person.birthYear || ''}${person.isDeceased || person.deathYear ? ' ~ ' + (person.deathYear || '') : ''}`.trim()
-          : '';
-      const subStr = [person.note, years].filter(Boolean).join(' · ');
-
-      if (subStr) {
-        const subText = svgEl('text', {
-          x: 0,
-          y: half + 36,
-          'text-anchor': 'middle',
-          fill: isDeceased ? '#9CA3AF' : '#64748B',
-          'font-size': 11,
-          'font-weight': 500,
+      // Unknown name amber "?" badge at top-right corner (both Edit & View modes)
+      if (isUnknownName) {
+        const qBadge = svgEl('g', {
+          class: 'unknown-name-badge',
+          transform: `translate(${half - 8}, ${-half + 8})`,
         });
-        subText.textContent = subStr.length > 18 ? subStr.slice(0, 17) + '…' : subStr;
-        g.appendChild(subText);
+        const qTitle = svgEl('title');
+        qTitle.textContent = '이름 미상';
+        qBadge.appendChild(qTitle);
+        qBadge.appendChild(
+          svgEl('circle', {
+            cx: 0,
+            cy: 0,
+            r: 11,
+            fill: '#F59E0B',
+            stroke: '#FFFFFF',
+            'stroke-width': 2,
+          })
+        );
+        const qText = svgEl('text', {
+          x: 0,
+          y: 4,
+          'text-anchor': 'middle',
+          fill: '#FFFFFF',
+          'font-size': 12,
+          'font-weight': 800,
+        });
+        qText.textContent = '?';
+        qBadge.appendChild(qText);
+        g.appendChild(qBadge);
+      }
+
+      // Name label below shape
+      if (!isUnknownName) {
+        const nameText = svgEl('text', {
+          x: 0,
+          y: half + 20,
+          'text-anchor': 'middle',
+          fill: nameColor,
+          'font-size': 14,
+          'font-weight': 700,
+          class: 'node-name-label',
+        });
+        nameText.textContent = person.name;
+        g.appendChild(nameText);
+      }
+
+      // Sub-label: In View mode with kinshipRootId, show kinship title in subtle gray; otherwise show note/years
+      const kinshipTitle = this.kinshipMap ? this.kinshipMap.get(person.id) : null;
+      if (kinshipTitle) {
+        const isRootSelf = person.id === this.kinshipRootId;
+        const kinshipY = isUnknownName ? half + 22 : half + 36;
+        const kText = svgEl('text', {
+          x: 0,
+          y: kinshipY,
+          'text-anchor': 'middle',
+          fill: isRootSelf ? '#2563EB' : '#64748B',
+          'font-size': isRootSelf ? 12 : 11.5,
+          'font-weight': isRootSelf ? 700 : 600,
+          class: 'node-kinship-label',
+        });
+        kText.textContent = isRootSelf ? '나 (기준인)' : kinshipTitle;
+        g.appendChild(kText);
+      } else {
+        const years =
+          person.birthYear || person.deathYear
+            ? `${person.birthYear || ''}${person.isDeceased || person.deathYear ? ' ~ ' + (person.deathYear || '') : ''}`.trim()
+            : '';
+        const subStr = [person.note, years].filter(Boolean).join(' · ');
+
+        if (subStr) {
+          const subText = svgEl('text', {
+            x: 0,
+            y: isUnknownName ? half + 22 : half + 36,
+            'text-anchor': 'middle',
+            fill: isDeceased ? '#9CA3AF' : '#64748B',
+            'font-size': 11,
+            'font-weight': 500,
+          });
+          subText.textContent = subStr.length > 18 ? subStr.slice(0, 17) + '…' : subStr;
+          g.appendChild(subText);
+        }
       }
 
       // House button below spouses to jump to their natal clan family tree
       if (node.isSpouseNode) {
-        const surname = getSurname(person.name);
-        const shortLabel = /^[가-힣]+$/.test(surname) ? `${surname}씨` : surname.slice(0, 5);
+        const surname = isUnknownName ? '가문' : getSurname(person.name);
+        const shortLabel = isUnknownName
+          ? '가문'
+          : /^[가-힣]+$/.test(surname)
+            ? `${surname}씨`
+            : surname.slice(0, 5);
         const btnW = Math.max(54, shortLabel.length * 10 + 28);
         const btnH = 22;
         const btnY = half + 46;

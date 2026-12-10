@@ -165,7 +165,7 @@ export class FamilyTreeStore {
         : null;
     const person = {
       id,
-      name: (data.name || '새 인물').trim(),
+      name: data.name !== undefined ? String(data.name).trim() : '새 인물',
       gender: data.gender === 'F' ? 'F' : 'M',
       isDeceased: Boolean(data.isDeceased),
       birthYear: (data.birthYear || '').toString().trim(),
@@ -186,7 +186,7 @@ export class FamilyTreeStore {
     const person = this.people.get(id);
     if (!person) return null;
 
-    if (updates.name !== undefined) person.name = updates.name.trim() || '이름 없음';
+    if (updates.name !== undefined) person.name = String(updates.name).trim();
     if (updates.gender !== undefined) person.gender = updates.gender === 'F' ? 'F' : 'M';
     if (updates.isDeceased !== undefined) person.isDeceased = Boolean(updates.isDeceased);
     if (updates.birthYear !== undefined) person.birthYear = updates.birthYear.toString().trim();
@@ -582,7 +582,7 @@ export class FamilyTreeStore {
           : null;
       this.people.set(rec.id, {
         id: String(rec.id).trim(),
-        name: (rec.name || '이름 없음').trim(),
+        name: rec.name !== undefined ? String(rec.name).trim() : '',
         gender: rec.gender === 'F' ? 'F' : 'M',
         isDeceased: Boolean(rec.isDeceased),
         birthYear: (rec.birthYear || '').toString().trim(),

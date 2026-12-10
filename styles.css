@@ -53,6 +53,60 @@ html, body {
   z-index: 10;
 }
 
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.mode-switcher {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  gap: 2px;
+}
+
+.mode-btn {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s ease;
+}
+
+.mode-btn.active {
+  background: var(--surface);
+  color: var(--male-main);
+  box-shadow: var(--shadow-sm);
+}
+
+.view-kinship-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+}
+
+.view-kinship-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1e40af;
+}
+
+.app-shell.view-mode .edit-only {
+  display: none !important;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -441,6 +495,102 @@ html, body {
   border-radius: 4px;
   background: var(--deceased-soft);
   border: 2px solid var(--deceased-main);
+}
+
+.legend-unknown-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.tab-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.label-hint {
+  font-weight: 500;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* Unknown People List Tab */
+.unknown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.unknown-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s ease;
+}
+
+.unknown-card:hover {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.unknown-card-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.unknown-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.unknown-card-clue {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.unknown-card-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.unknown-empty {
+  text-align: center;
+  padding: 28px 16px;
+  background: var(--surface-muted);
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 /* Zoom Controls */

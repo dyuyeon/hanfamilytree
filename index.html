@@ -4,25 +4,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>가족 관계도 스튜디오 | Family Tree</title>
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
-  <div class="app-shell">
+  <div id="app-shell" class="app-shell">
     <!-- Top Header -->
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <span class="mini-sq"></span>
-          <span class="mini-line"></span>
-          <span class="mini-ci"></span>
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <span class="mini-sq"></span>
+            <span class="mini-line"></span>
+            <span class="mini-ci"></span>
+          </div>
+          <div>
+            <h1>가족 관계도 스튜디오</h1>
+            <p class="subtitle">사람 기준으로 배우자·자녀를 추가하고 CSV로 저장하세요</p>
+          </div>
         </div>
-        <div>
-          <h1>가족 관계도 스튜디오</h1>
-          <p class="subtitle">사람 기준으로 배우자·자녀를 추가하고 CSV로 저장하세요</p>
+
+        <div class="mode-switcher" role="group" aria-label="화면 모드 선택">
+          <button id="btn-mode-edit" class="mode-btn active" type="button">편집 모드</button>
+          <button id="btn-mode-view" class="mode-btn" type="button">보기 모드</button>
         </div>
       </div>
 
-      <div class="toolbar-actions">
+      <!-- View Mode Kinship Reference Bar -->
+      <div id="view-kinship-bar" class="view-kinship-bar hidden">
+        <span id="view-kinship-text" class="view-kinship-text">그래프에서 기준인을 클릭하면 가족 호칭이 표시됩니다</span>
+        <button id="btn-clear-kinship" class="btn btn-secondary btn-sm hidden" type="button">기준인 해제</button>
+      </div>
+
+      <div class="toolbar-actions edit-only">
         <button id="btn-add-root" class="btn btn-primary" title="새 독립 인물 추가">
           + 새 인물
         </button>
@@ -113,6 +126,10 @@
             <span class="legend-shape deceased"></span>
             <span>사망 (회색 / 故)</span>
           </div>
+          <div class="legend-item">
+            <span class="legend-unknown-badge">?</span>
+            <span>이름 미상</span>
+          </div>
         </div>
 
         <!-- Zoom Controls -->
@@ -123,11 +140,14 @@
         </div>
       </section>
 
-      <!-- Right: Inspector & Data Table Panel -->
-      <aside class="sidebar">
+      <!-- Right: Inspector, Unknown People & Data Table Panel (Edit mode only) -->
+      <aside class="sidebar edit-only">
         <div class="sidebar-tabs">
           <button class="tab-btn active" data-tab="inspector">인물 편집</button>
-          <button class="tab-btn" data-tab="table">데이터 표 (CSV 구조)</button>
+          <button class="tab-btn" data-tab="unknown">
+            모르는 사람 <span id="unknown-count-badge" class="tab-count-badge hidden">0</span>
+          </button>
+          <button class="tab-btn" data-tab="table">데이터 표</button>
         </div>
 
         <!-- Tab 1: Person Inspector -->
@@ -226,8 +246,8 @@
             <!-- Person Form -->
             <form id="person-form" class="person-form" autocomplete="off">
               <div class="form-group">
-                <label for="field-name">이름</label>
-                <input type="text" id="field-name" placeholder="예: 홍길동" required />
+                <label for="field-name">이름 <span class="label-hint">(빈칸이면 ? 표시)</span></label>
+                <input type="text" id="field-name" placeholder="예: 홍길동 (비워두면 모르는 사람)" />
               </div>
 
               <div class="form-group">
@@ -279,7 +299,15 @@
           </div>
         </div>
 
-        <!-- Tab 2: Relational Data Table (CSV Preview) -->
+        <!-- Tab 2: Unknown People (Blank Name List) -->
+        <div id="tab-unknown" class="tab-content">
+          <div class="table-header-info">
+            <span>이름이 비어 있는 인물 <strong id="unknown-total-count">0</strong>명 · 클릭하여 이름 입력</span>
+          </div>
+          <div id="unknown-list" class="unknown-list"></div>
+        </div>
+
+        <!-- Tab 3: Relational Data Table (CSV Preview) -->
         <div id="tab-table" class="tab-content">
           <div class="table-header-info">
             <span>총 <strong id="total-count">0</strong>명 · CSV 내보내기 구조</span>
@@ -329,6 +357,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="src/app.js?v=2"></script>
+  <script type="module" src="src/app.js?v=3"></script>
 </body>
 </html>
