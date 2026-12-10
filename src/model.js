@@ -81,6 +81,38 @@ export class FamilyTreeStore {
     return p.parentIds.map((pid) => this.get(pid)).filter(Boolean);
   }
 
+  isAncestor(candidateAncestorId, personId) {
+    if (!candidateAncestorId || !personId || candidateAncestorId === personId) return false;
+    const visited = new Set();
+    const queue = [...(this.get(personId)?.parentIds || [])];
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      if (curr === candidateAncestorId) return true;
+      if (visited.has(curr)) continue;
+      visited.add(curr);
+      const p = this.get(curr);
+      if (p) {
+        for (const pid of p.parentIds) {
+          if (!visited.has(pid)) queue.push(pid);
+        }
+      }
+    }
+    return false;
+  }
+
+  areSpouses(idA, idB) {
+    const a = this.get(idA);
+    return Boolean(a && a.spouseIds.includes(idB));
+  }
+
+  areSiblings(idA, idB) {
+    if (idA === idB) return false;
+    const a = this.get(idA);
+    const b = this.get(idB);
+    if (!a || !b || a.parentIds.length === 0 || b.parentIds.length === 0) return false;
+    return a.parentIds.some((pid) => b.parentIds.includes(pid));
+  }
+
   sortPeopleList(arr) {
     return [...arr].sort((a, b) => {
       const oa = a.siblingOrder != null && Number.isFinite(a.siblingOrder) ? a.siblingOrder : Infinity;
@@ -281,6 +313,242 @@ export class FamilyTreeStore {
 
     this.notify();
     return parent;
+  }
+
+  /**
+   * Add a new sibling to basePersonId.
+   * If basePersonId has no parents yet, creates a placeholder parent so both share a parent rail.
+   */
+  addSibling(basePersonId, siblingData = {}) {
+    const base = this.get(basePersonId);
+    if (!base) return null;
+
+    let createdPlaceholderParent = false;
+    if (base.parentIds.length === 0) {
+      const parentId = this.generateId();
+      const placeholderParent = {
+        id: parentId,
+        name: '부모 (미상)',
+        gender: 'M',
+        isDeceased: false,
+        birthYear: '',
+        deathYear: '',
+        spouseIds: [],
+        parentIds: [],
+        siblingOrder: null,
+        note: '',
+        photoDataUrl: '',
+      };
+      this.people.set(parentId, placeholderParent);
+      base.parentIds = [parentId];
+      base.siblingOrder = 1;
+      createdPlaceholderParent = true;
+    }
+
+    const parentIds = [...base.parentIds];
+    const existingSiblings = this.getSiblings(base.id);
+    const maxOrder = existingSiblings.reduce(
+      (max, s) => (s.siblingOrder != null && Number.isFinite(s.siblingOrder) ? Math.max(max, s.siblingOrder) : max),
+      existingSiblings.length
+    );
+
+    const id = this.generateId();
+    const sibling = {
+      id,
+      name: (siblingData.name || '새 형제/자매').trim(),
+      gender: siblingData.gender === 'F' ? 'F' : 'M',
+      isDeceased: Boolean(siblingData.isDeceased),
+      birthYear: (siblingData.birthYear || '').toString().trim(),
+      deathYear: (siblingData.deathYear || '').toString().trim(),
+      spouseIds: [],
+      parentIds,
+      siblingOrder: maxOrder + 1,
+      note: (siblingData.note || '').toString(),
+      photoDataUrl: siblingData.photoDataUrl || '',
+    };
+
+    this.people.set(id, sibling);
+    this.notify();
+    return { sibling, createdPlaceholderParent };
+  }
+
+  /**
+   * Validate linking an existing person in relation to baseId.
+   * relationType: 'child' | 'parent' | 'sibling'
+   * Returns { ok: boolean, reason?: string }
+   */
+  validateLink(baseId, targetId, relationType) {
+    const base = this.get(baseId);
+    const target = this.get(targetId);
+    if (!base || !target) {
+      return { ok: false, reason: '인물 정보를 찾을 수 없습니다.' };
+    }
+
+    if (baseId === targetId) {
+      return { ok: false, reason: '자기 자신과는 연결할 수 없습니다.' };
+    }
+
+    if (relationType === 'child') {
+      // target becomes child of base
+      if (target.parentIds.includes(baseId)) {
+        return { ok: false, reason: '이미 이 인물의 자녀입니다.' };
+      }
+      if (this.areSpouses(baseId, targetId)) {
+        return { ok: false, reason: '배우자는 자녀로 설정할 수 없습니다.' };
+      }
+      if (this.isAncestor(targetId, baseId)) {
+        return { ok: false, reason: '조상은 자녀로 설정할 수 없습니다 (순환 방지).' };
+      }
+      if (target.parentIds.length >= 2) {
+        return { ok: false, reason: '이미 부모가 2명 등록된 인물입니다.' };
+      }
+      return { ok: true };
+    }
+
+    if (relationType === 'parent') {
+      // target becomes parent of base
+      if (base.parentIds.includes(targetId)) {
+        return { ok: false, reason: '이미 이 인물의 부모입니다.' };
+      }
+      if (this.areSpouses(baseId, targetId)) {
+        return { ok: false, reason: '배우자는 부모로 설정할 수 없습니다.' };
+      }
+      if (this.isAncestor(baseId, targetId)) {
+        return { ok: false, reason: '후손은 부모로 설정할 수 없습니다 (순환 방지).' };
+      }
+      if (base.parentIds.length >= 2) {
+        return { ok: false, reason: '이 인물은 이미 부모가 2명 등록되어 있습니다.' };
+      }
+      return { ok: true };
+    }
+
+    if (relationType === 'sibling') {
+      // target becomes sibling of base
+      if (this.areSiblings(baseId, targetId)) {
+        return { ok: false, reason: '이미 형제/자매로 연결되어 있습니다.' };
+      }
+      if (this.areSpouses(baseId, targetId)) {
+        return { ok: false, reason: '배우자는 형제/자매로 설정할 수 없습니다.' };
+      }
+      if (this.isAncestor(targetId, baseId) || this.isAncestor(baseId, targetId)) {
+        return { ok: false, reason: '직계 조상·후손은 형제/자매로 설정할 수 없습니다.' };
+      }
+      if (base.parentIds.length > 0 && target.parentIds.length > 0) {
+        return { ok: false, reason: '두 인물 모두 이미 다른 부모가 등록되어 있습니다.' };
+      }
+      return { ok: true };
+    }
+
+    return { ok: false, reason: '알 수 없는 관계 유형입니다.' };
+  }
+
+  linkExistingChild(parentId, childId) {
+    const check = this.validateLink(parentId, childId, 'child');
+    if (!check.ok) throw new Error(check.reason);
+
+    const parent = this.get(parentId);
+    const child = this.get(childId);
+
+    const newParentIds = [...child.parentIds, parentId];
+    // If child previously had no parents and parent has a spouse, also link the spouse as co-parent
+    if (child.parentIds.length === 0 && parent.spouseIds.length > 0) {
+      const coParentId = parent.spouseIds[0];
+      if (coParentId !== childId && !this.isAncestor(childId, coParentId)) {
+        newParentIds.push(coParentId);
+      }
+    }
+
+    child.parentIds = [...new Set(newParentIds)].slice(0, 2);
+
+    const siblings = this.getSiblings(child.id).filter((s) => s.id !== child.id);
+    const maxOrder = siblings.reduce(
+      (max, s) => (s.siblingOrder != null && Number.isFinite(s.siblingOrder) ? Math.max(max, s.siblingOrder) : max),
+      siblings.length
+    );
+    child.siblingOrder = maxOrder + 1;
+
+    this.notify();
+    return child;
+  }
+
+  linkExistingParent(childId, parentId) {
+    const check = this.validateLink(childId, parentId, 'parent');
+    if (!check.ok) throw new Error(check.reason);
+
+    const child = this.get(childId);
+    const parent = this.get(parentId);
+
+    const newParentIds = [...child.parentIds, parentId];
+    // If child previously had no parents and parent has a spouse, also link the spouse as co-parent
+    if (child.parentIds.length === 0 && parent.spouseIds.length > 0) {
+      const coParentId = parent.spouseIds[0];
+      if (coParentId !== childId && !this.isAncestor(childId, coParentId)) {
+        newParentIds.push(coParentId);
+      }
+    }
+
+    child.parentIds = [...new Set(newParentIds)].slice(0, 2);
+
+    const siblings = this.getSiblings(child.id).filter((s) => s.id !== child.id);
+    const maxOrder = siblings.reduce(
+      (max, s) => (s.siblingOrder != null && Number.isFinite(s.siblingOrder) ? Math.max(max, s.siblingOrder) : max),
+      siblings.length
+    );
+    child.siblingOrder = maxOrder + 1;
+
+    this.notify();
+    return parent;
+  }
+
+  linkExistingSibling(baseId, targetId) {
+    const check = this.validateLink(baseId, targetId, 'sibling');
+    if (!check.ok) throw new Error(check.reason);
+
+    const base = this.get(baseId);
+    const target = this.get(targetId);
+    let createdPlaceholderParent = false;
+
+    if (base.parentIds.length > 0 && target.parentIds.length === 0) {
+      target.parentIds = [...base.parentIds];
+      const siblings = this.getSiblings(base.id).filter((s) => s.id !== target.id);
+      const maxOrder = siblings.reduce(
+        (max, s) => (s.siblingOrder != null && Number.isFinite(s.siblingOrder) ? Math.max(max, s.siblingOrder) : max),
+        siblings.length
+      );
+      target.siblingOrder = maxOrder + 1;
+    } else if (base.parentIds.length === 0 && target.parentIds.length > 0) {
+      base.parentIds = [...target.parentIds];
+      const siblings = this.getSiblings(target.id).filter((s) => s.id !== base.id);
+      const maxOrder = siblings.reduce(
+        (max, s) => (s.siblingOrder != null && Number.isFinite(s.siblingOrder) ? Math.max(max, s.siblingOrder) : max),
+        siblings.length
+      );
+      base.siblingOrder = maxOrder + 1;
+    } else {
+      // Neither has parents: create a shared placeholder parent
+      const parentId = this.generateId();
+      this.people.set(parentId, {
+        id: parentId,
+        name: '부모 (미상)',
+        gender: 'M',
+        isDeceased: false,
+        birthYear: '',
+        deathYear: '',
+        spouseIds: [],
+        parentIds: [],
+        siblingOrder: null,
+        note: '',
+        photoDataUrl: '',
+      });
+      base.parentIds = [parentId];
+      target.parentIds = [parentId];
+      base.siblingOrder = 1;
+      target.siblingOrder = 2;
+      createdPlaceholderParent = true;
+    }
+
+    this.notify();
+    return { target, createdPlaceholderParent };
   }
 
   deletePerson(id) {

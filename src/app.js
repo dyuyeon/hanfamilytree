@@ -31,11 +31,25 @@ const relationSummaryEl = document.getElementById('relation-summary');
 const btnAddSpouse = document.getElementById('btn-add-spouse');
 const btnAddChild = document.getElementById('btn-add-child');
 const btnAddParent = document.getElementById('btn-add-parent');
+const btnAddSibling = document.getElementById('btn-add-sibling');
+const btnLinkChild = document.getElementById('btn-link-child');
+const btnLinkParent = document.getElementById('btn-link-parent');
+const btnLinkSibling = document.getElementById('btn-link-sibling');
 const btnDeletePerson = document.getElementById('btn-delete-person');
 const siblingOrderBar = document.getElementById('sibling-order-bar');
 const siblingOrderStatus = document.getElementById('sibling-order-status');
 const btnSiblingLeft = document.getElementById('btn-sibling-left');
 const btnSiblingRight = document.getElementById('btn-sibling-right');
+
+// Link Modal references
+const linkModalEl = document.getElementById('link-modal');
+const linkModalTitle = document.getElementById('link-modal-title');
+const linkModalDesc = document.getElementById('link-modal-desc');
+const inputModalSearch = document.getElementById('input-modal-search');
+const linkModalList = document.getElementById('link-modal-list');
+const btnCloseModal = document.getElementById('btn-close-modal');
+const btnCancelModal = document.getElementById('btn-cancel-modal');
+let activeLinkMode = null; // 'child' | 'parent' | 'sibling' | null
 
 const btnAddRoot = document.getElementById('btn-add-root');
 const btnEmptyAdd = document.getElementById('btn-empty-add');
@@ -136,8 +150,9 @@ function renderInspector() {
     btnRemovePhoto.classList.add('hidden');
   }
 
-  // Disable "+ 부모 추가" if already has 2 parents
+  // Disable "+ 부모 추가" & "부모 설정" if already has 2 parents
   btnAddParent.disabled = person.parentIds.length >= 2;
+  btnLinkParent.disabled = person.parentIds.length >= 2;
 
   // Sibling order controls
   const siblings = store.getSiblings(person.id);
@@ -154,11 +169,13 @@ function renderInspector() {
   // Relation summary
   const spouses = store.getSpouses(person.id).map((s) => `${s.name}(${s.id})`);
   const parents = store.getParents(person.id).map((p) => `${p.name}(${p.id})`);
+  const otherSiblings = siblings.filter((s) => s.id !== person.id).map((s) => `${s.name}(${s.id})`);
   const children = store.getChildren(person.id).map((c) => `${c.name}(${c.id})`);
 
   relationSummaryEl.innerHTML = `
     <div><strong>배우자:</strong> ${spouses.length ? spouses.join(', ') : '없음'}</div>
     <div><strong>부모:</strong> ${parents.length ? parents.join(', ') : '없음'}</div>
+    <div><strong>형제/자매:</strong> ${otherSiblings.length ? otherSiblings.join(', ') : '없음'}</div>
     <div><strong>자녀:</strong> ${children.length ? children.join(', ') : '없음'}</div>
   `;
 }
@@ -345,6 +362,144 @@ btnAddParent.addEventListener('click', () => {
     selectPerson(parent.id, { focusName: true });
     showToast('부모가 추가되었습니다.');
   }
+});
+
+btnAddSibling.addEventListener('click', () => {
+  if (!selectedId) return;
+  const result = store.addSibling(selectedId);
+  if (result?.sibling) {
+    selectPerson(result.sibling.id, { focusName: true });
+    showToast(
+      result.createdPlaceholderParent
+        ? '임시 부모를 생성하고 형제/자매를 추가했습니다.'
+        : '형제/자매가 추가되었습니다.'
+    );
+  }
+});
+
+// --- Existing Person Relation Linker Modal ---
+function openLinkModal(mode) {
+  if (!selectedId) return;
+  const base = store.get(selectedId);
+  if (!base) return;
+
+  activeLinkMode = mode;
+  inputModalSearch.value = '';
+
+  if (mode === 'child') {
+    linkModalTitle.textContent = `"${base.name}"의 자녀 설정`;
+    linkModalDesc.textContent = `기존 인물 중 한 명을 선택하면 "${base.name}"의 자녀로 연결됩니다.`;
+  } else if (mode === 'parent') {
+    linkModalTitle.textContent = `"${base.name}"의 부모 설정`;
+    linkModalDesc.textContent = `기존 인물 중 한 명을 선택하면 "${base.name}"의 부모로 연결됩니다.`;
+  } else if (mode === 'sibling') {
+    linkModalTitle.textContent = `"${base.name}"의 형제/자매 설정`;
+    linkModalDesc.textContent = `기존 인물 중 한 명을 선택하면 "${base.name}"와 같은 부모 아래 형제/자매로 연결됩니다.`;
+  }
+
+  renderLinkModalList();
+  linkModalEl.classList.remove('hidden');
+  inputModalSearch.focus();
+}
+
+function closeLinkModal() {
+  activeLinkMode = null;
+  linkModalEl.classList.add('hidden');
+}
+
+function renderLinkModalList() {
+  if (!activeLinkMode || !selectedId) return;
+  const query = inputModalSearch.value.trim().toLowerCase();
+  const candidates = store.getAll().filter((p) => p.id !== selectedId);
+
+  const filtered = candidates.filter((p) => {
+    if (!query) return true;
+    return (
+      p.name.toLowerCase().includes(query) ||
+      p.id.toLowerCase().includes(query) ||
+      (p.note && p.note.toLowerCase().includes(query))
+    );
+  });
+
+  // Evaluate validity for each candidate; put valid candidates first
+  const evaluated = filtered.map((p) => ({
+    person: p,
+    check: store.validateLink(selectedId, p.id, activeLinkMode),
+  }));
+  evaluated.sort((a, b) => Number(b.check.ok) - Number(a.check.ok));
+
+  linkModalList.innerHTML = '';
+
+  if (evaluated.length === 0) {
+    linkModalList.innerHTML = '<div class="modal-empty">선택할 수 있는 다른 인물이 없습니다.</div>';
+    return;
+  }
+
+  for (const { person: p, check } of evaluated) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'modal-person-item';
+    btn.disabled = !check.ok;
+
+    const shapeClass = p.isDeceased ? 'deceased' : p.gender === 'F' ? 'female' : 'male';
+    const subParts = [p.id, p.note, p.birthYear ? `${p.birthYear}년생` : ''].filter(Boolean);
+
+    btn.innerHTML = `
+      <div class="modal-person-main">
+        <span class="legend-shape ${shapeClass}"></span>
+        <div class="modal-person-meta">
+          <span class="modal-person-name">${escapeHtml(p.name)}${p.isDeceased ? ' (故)' : ''}</span>
+          <span class="modal-person-sub">${escapeHtml(subParts.join(' · '))}</span>
+        </div>
+      </div>
+      ${
+        check.ok
+          ? '<span class="modal-select-tag">선택</span>'
+          : `<span class="modal-reason-tag" title="${escapeHtml(check.reason)}">${escapeHtml(check.reason)}</span>`
+      }
+    `;
+
+    if (check.ok) {
+      btn.addEventListener('click', () => {
+        try {
+          if (activeLinkMode === 'child') {
+            store.linkExistingChild(selectedId, p.id);
+            showToast(`"${p.name}" 인물을 자녀로 연결했습니다.`);
+          } else if (activeLinkMode === 'parent') {
+            store.linkExistingParent(selectedId, p.id);
+            showToast(`"${p.name}" 인물을 부모로 연결했습니다.`);
+          } else if (activeLinkMode === 'sibling') {
+            const res = store.linkExistingSibling(selectedId, p.id);
+            showToast(
+              res.createdPlaceholderParent
+                ? `임시 부모를 생성하고 "${p.name}" 인물과 형제/자매로 연결했습니다.`
+                : `"${p.name}" 인물과 형제/자매로 연결했습니다.`
+            );
+          }
+          closeLinkModal();
+          renderer.fitToView();
+        } catch (err) {
+          showToast(err.message || '관계 설정 중 오류가 발생했습니다.');
+        }
+      });
+    }
+
+    linkModalList.appendChild(btn);
+  }
+}
+
+btnLinkChild.addEventListener('click', () => openLinkModal('child'));
+btnLinkParent.addEventListener('click', () => openLinkModal('parent'));
+btnLinkSibling.addEventListener('click', () => openLinkModal('sibling'));
+
+inputModalSearch.addEventListener('input', renderLinkModalList);
+btnCloseModal.addEventListener('click', closeLinkModal);
+btnCancelModal.addEventListener('click', closeLinkModal);
+linkModalEl.addEventListener('click', (e) => {
+  if (e.target === linkModalEl) closeLinkModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && activeLinkMode) closeLinkModal();
 });
 
 btnSiblingLeft.addEventListener('click', () => {

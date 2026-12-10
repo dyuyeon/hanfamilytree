@@ -121,8 +121,8 @@
           <div id="person-editor" class="person-editor hidden">
             <!-- Quick Relation Actions -->
             <div class="relation-bar">
-              <div class="section-label">선택한 사람 기준 관계 추가</div>
-              <div class="relation-buttons">
+              <div class="section-label">새 인물 추가 (이 사람 기준)</div>
+              <div class="relation-buttons relation-grid-2">
                 <button id="btn-add-spouse" class="btn btn-relation spouse">
                   + 배우자 추가
                 </button>
@@ -131,6 +131,22 @@
                 </button>
                 <button id="btn-add-parent" class="btn btn-relation parent">
                   + 부모 추가
+                </button>
+                <button id="btn-add-sibling" class="btn btn-relation sibling">
+                  + 형제/자매 추가
+                </button>
+              </div>
+
+              <div class="section-label" style="margin-top: 12px;">기존 인물과 관계 설정</div>
+              <div class="relation-buttons relation-grid-3">
+                <button id="btn-link-child" class="btn btn-relation link" title="기존 인물을 선택해 이 인물의 자녀로 연결">
+                  자녀 설정
+                </button>
+                <button id="btn-link-parent" class="btn btn-relation link" title="기존 인물을 선택해 이 인물의 부모로 연결">
+                  부모 설정
+                </button>
+                <button id="btn-link-sibling" class="btn btn-relation link" title="기존 인물을 선택해 이 인물의 형제/자매로 연결">
+                  형제/자매 설정
                 </button>
               </div>
             </div>
@@ -249,6 +265,26 @@
         </div>
       </aside>
     </main>
+  </div>
+
+  <!-- Person Picker Modal (Existing Person Relation Linker) -->
+  <div id="link-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="link-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="link-modal-title">인물 선택</h3>
+          <p id="link-modal-desc" class="modal-desc"></p>
+        </div>
+        <button type="button" id="btn-close-modal" class="icon-btn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-search-wrap">
+        <input type="text" id="input-modal-search" placeholder="이름 또는 ID로 검색..." autocomplete="off" />
+      </div>
+      <div id="link-modal-list" class="modal-list"></div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-modal" class="btn btn-secondary">취소</button>
+      </div>
+    </div>
   </div>
 
   <!-- Toast Notification -->
