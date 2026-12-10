@@ -94,18 +94,25 @@ export function buildClanSubgraph(peopleList, focalPersonId) {
 
     includedIds.add(p.id);
 
-    // Include spouses of this clan member
+    // Include spouses of this clan member and collect children of both p and p's spouses
+    const coupleKids = new Map();
+    for (const kid of childrenByParent.get(p.id) || []) {
+      coupleKids.set(kid.id, kid);
+    }
+
     for (const sid of p.spouseIds) {
       if (!byId.has(sid)) continue;
       includedIds.add(sid);
       if (!natalAncestors.has(sid) && !downVisited.has(sid)) {
         marriedInSpouseIds.add(sid);
       }
+      for (const kid of childrenByParent.get(sid) || []) {
+        coupleKids.set(kid.id, kid);
+      }
     }
 
-    // Collect children and all descendant families below this person
-    const kids = childrenByParent.get(p.id) || [];
-    for (const kid of kids) {
+    // Collect all children and descendant families below this couple
+    for (const kid of coupleKids.values()) {
       collectDown(kid.id);
     }
   }
