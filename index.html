@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>가족 관계도 스튜디오 | Family Tree</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <span class="mini-sq"></span>
+          <span class="mini-line"></span>
+          <span class="mini-ci"></span>
+        </div>
+        <div>
+          <h1>가족 관계도 스튜디오</h1>
+          <p class="subtitle">사람 기준으로 배우자·자녀를 추가하고 CSV로 저장하세요</p>
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <button id="btn-add-root" class="btn btn-primary" title="새 독립 인물 추가">
+          + 새 인물
+        </button>
+
+        <div class="divider"></div>
+
+        <label class="csv-option-toggle" title="CSV 내보내기 시 압축된 얼굴 사진 데이터 포함 여부">
+          <input type="checkbox" id="chk-csv-photos" checked />
+          <span>CSV에 사진 포함</span>
+        </label>
+        <button id="btn-export-csv" class="btn btn-secondary">
+          CSV 내보내기
+        </button>
+        <button id="btn-import-csv" class="btn btn-secondary">
+          CSV 불러오기
+        </button>
+        <input type="file" id="input-import-csv" accept=".csv,text/csv" hidden />
+
+        <div class="divider"></div>
+
+        <button id="btn-export-png" class="btn btn-ghost" title="현재 그래프를 PNG 이미지로 저장">
+          PNG 저장
+        </button>
+        <button id="btn-load-sample" class="btn btn-ghost" title="예시 가족 관계도 불러오기">
+          샘플
+        </button>
+        <button id="btn-clear-all" class="btn btn-ghost danger-text" title="모든 데이터 초기화">
+          초기화
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: Interactive Graph Canvas -->
+      <section class="canvas-pane">
+        <svg id="tree-svg" class="tree-svg" aria-label="가족 관계도 그래프"></svg>
+
+        <!-- Empty State Overlay -->
+        <div id="empty-state" class="empty-state hidden">
+          <div class="empty-card">
+            <div class="empty-icons">
+              <span class="legend-shape male"></span>
+              <span class="legend-shape female"></span>
+            </div>
+            <h2>가족 관계도가 비어 있습니다</h2>
+            <p>첫 번째 인물을 추가하거나 샘플 데이터를 불러와 시작해 보세요.</p>
+            <div class="empty-actions">
+              <button id="btn-empty-add" class="btn btn-primary">+ 첫 인물 추가하기</button>
+              <button id="btn-empty-sample" class="btn btn-secondary">샘플 가계도 불러오기</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Legend -->
+        <div class="canvas-legend">
+          <div class="legend-item">
+            <span class="legend-shape male"></span>
+            <span>남성 (파랑 네모)</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-shape female"></span>
+            <span>여성 (분홍 동그라미)</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-shape deceased"></span>
+            <span>사망 (회색 / 故)</span>
+          </div>
+        </div>
+
+        <!-- Zoom Controls -->
+        <div class="zoom-controls">
+          <button id="btn-zoom-in" class="icon-btn" title="확대">+</button>
+          <button id="btn-zoom-fit" class="icon-btn" title="화면 맞춤">맞춤</button>
+          <button id="btn-zoom-out" class="icon-btn" title="축소">−</button>
+        </div>
+      </section>
+
+      <!-- Right: Inspector & Data Table Panel -->
+      <aside class="sidebar">
+        <div class="sidebar-tabs">
+          <button class="tab-btn active" data-tab="inspector">인물 편집</button>
+          <button class="tab-btn" data-tab="table">데이터 표 (CSV 구조)</button>
+        </div>
+
+        <!-- Tab 1: Person Inspector -->
+        <div id="tab-inspector" class="tab-content active">
+          <div id="no-selection" class="no-selection">
+            <p class="hint-title">그래프에서 인물을 클릭하세요</p>
+            <p class="hint-desc">
+              선택한 사람을 기준으로 <strong>배우자 추가</strong>, <strong>자녀 추가</strong>,
+              <strong>얼굴 사진 등록</strong>, <strong>사망 처리</strong>를 할 수 있습니다.
+            </p>
+          </div>
+
+          <div id="person-editor" class="person-editor hidden">
+            <!-- Quick Relation Actions -->
+            <div class="relation-bar">
+              <div class="section-label">선택한 사람 기준 관계 추가</div>
+              <div class="relation-buttons">
+                <button id="btn-add-spouse" class="btn btn-relation spouse">
+                  + 배우자 추가
+                </button>
+                <button id="btn-add-child" class="btn btn-relation child">
+                  + 자녀 추가
+                </button>
+                <button id="btn-add-parent" class="btn btn-relation parent">
+                  + 부모 추가
+                </button>
+              </div>
+            </div>
+
+            <!-- Face Photo Section -->
+            <div class="photo-section">
+              <div id="photo-preview-frame" class="photo-preview male">
+                <img id="photo-preview-img" alt="얼굴 사진 미리보기" class="hidden" />
+                <span id="photo-placeholder" class="photo-placeholder">사진 없음</span>
+              </div>
+              <div class="photo-controls">
+                <div class="person-id-badge" id="editor-id-badge">ID: P001</div>
+                <div class="photo-btn-row">
+                  <button id="btn-upload-photo" class="btn btn-secondary btn-sm">사진 추가 / 변경</button>
+                  <button id="btn-remove-photo" class="btn btn-ghost btn-sm danger-text hidden">삭제</button>
+                </div>
+                <p class="photo-tip">얼굴 사진은 네모(남) / 동그라미(여) 안에 자동 맞춤됩니다.</p>
+                <input type="file" id="input-photo-file" accept="image/*" hidden />
+              </div>
+            </div>
+
+            <!-- Person Form -->
+            <form id="person-form" class="person-form" autocomplete="off">
+              <div class="form-group">
+                <label for="field-name">이름</label>
+                <input type="text" id="field-name" placeholder="예: 홍길동" required />
+              </div>
+
+              <div class="form-group">
+                <label>성별 (그래프 도형)</label>
+                <div class="gender-segmented">
+                  <label class="gender-option male">
+                    <input type="radio" name="gender" value="M" />
+                    <span>■ 남성 (파랑 네모)</span>
+                  </label>
+                  <label class="gender-option female">
+                    <input type="radio" name="gender" value="F" />
+                    <span>● 여성 (분홍 동그라미)</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="deceased-toggle">
+                  <input type="checkbox" id="field-deceased" />
+                  <span class="toggle-track"></span>
+                  <span class="toggle-text">사망 처리 (그래프에서 회색 · 故 표시)</span>
+                </label>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="field-birth">출생년도</label>
+                  <input type="text" id="field-birth" placeholder="예: 1965" maxlength="10" />
+                </div>
+                <div class="form-group">
+                  <label for="field-death">사망년도</label>
+                  <input type="text" id="field-death" placeholder="예: 2020" maxlength="10" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="field-note">관계 / 메모</label>
+                <input type="text" id="field-note" placeholder="예: 아버지, 첫째 아들" maxlength="40" />
+              </div>
+
+              <div class="relation-summary" id="relation-summary"></div>
+
+              <div class="editor-footer">
+                <button type="button" id="btn-delete-person" class="btn btn-danger-outline">
+                  이 인물 삭제
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Tab 2: Relational Data Table (CSV Preview) -->
+        <div id="tab-table" class="tab-content">
+          <div class="table-header-info">
+            <span>총 <strong id="total-count">0</strong>명 · CSV 내보내기 구조</span>
+          </div>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>이름</th>
+                  <th>성별</th>
+                  <th>상태</th>
+                  <th>배우자</th>
+                  <th>부모</th>
+                  <th>사진</th>
+                </tr>
+              </thead>
+              <tbody id="data-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,586 @@
+/**
+ * Interactive SVG Family Tree Renderer
+ *
+ * Visual Rules:
+ * - Male (M): Blue rounded square (#3B82F6 border, #EFF6FF fill)
+ * - Female (F): Pink circle (#EC4899 border, #FDF2F8 fill)
+ * - Deceased: Gray fill/border (#6B7280 / #E5E7EB), grayscale photo filter, "故" badge
+ * - Face Photo: Clipped cleanly inside the square (male) or circle (female)
+ */
+
+import { computeFamilyLayout, LAYOUT } from './layout.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+export class FamilyTreeRenderer {
+  constructor(svgElement, { onSelectPerson }) {
+    this.svg = svgElement;
+    this.onSelectPerson = onSelectPerson;
+
+    this.transform = { x: 0, y: 0, scale: 1 };
+    this.isPanning = false;
+    this.panStart = { x: 0, y: 0 };
+    this.lastLayout = null;
+    this.selectedId = null;
+
+    this.initSvgStructure();
+    this.bindInteractions();
+  }
+
+  initSvgStructure() {
+    this.svg.innerHTML = '';
+
+    const defs = svgEl('defs');
+
+    // Subtle dot grid pattern
+    const pattern = svgEl('pattern', {
+      id: 'canvas-dots',
+      width: 24,
+      height: 24,
+      patternUnits: 'userSpaceOnUse',
+    });
+    pattern.appendChild(
+      svgEl('circle', { cx: 2, cy: 2, r: 1.15, fill: '#CBD5E1', opacity: '0.65' })
+    );
+    defs.appendChild(pattern);
+
+    // Grayscale filter for deceased person's photo
+    const grayFilter = svgEl('filter', { id: 'grayscale-filter' });
+    grayFilter.appendChild(
+      svgEl('feColorMatrix', { type: 'saturate', values: '0' })
+    );
+    defs.appendChild(grayFilter);
+
+    // Soft drop shadow for nodes
+    const shadow = svgEl('filter', {
+      id: 'node-shadow',
+      x: '-20%',
+      y: '-20%',
+      width: '140%',
+      height: '140%',
+    });
+    shadow.appendChild(
+      svgEl('feDropShadow', {
+        dx: 0,
+        dy: 4,
+        stdDeviation: 5,
+        'flood-color': '#0F172A',
+        'flood-opacity': '0.09',
+      })
+    );
+    defs.appendChild(shadow);
+
+    this.clipDefs = svgEl('g', { id: 'dynamic-clips' });
+    defs.appendChild(this.clipDefs);
+    this.svg.appendChild(defs);
+
+    // Background dot grid rect
+    this.bgRect = svgEl('rect', {
+      width: '100%',
+      height: '100%',
+      fill: 'url(#canvas-dots)',
+      class: 'canvas-bg',
+    });
+    this.svg.appendChild(this.bgRect);
+
+    // Pan/zoom viewport group
+    this.viewport = svgEl('g', { class: 'viewport-group' });
+    this.edgesLayer = svgEl('g', { class: 'edges-layer' });
+    this.nodesLayer = svgEl('g', { class: 'nodes-layer' });
+    this.viewport.appendChild(this.edgesLayer);
+    this.viewport.appendChild(this.nodesLayer);
+    this.svg.appendChild(this.viewport);
+  }
+
+  bindInteractions() {
+    this.svg.addEventListener('pointerdown', (e) => {
+      // Only pan when dragging background or edges
+      if (e.target.closest('.person-node')) return;
+      this.isPanning = true;
+      this.panStart = {
+        x: e.clientX - this.transform.x,
+        y: e.clientY - this.transform.y,
+      };
+      this.svg.classList.add('panning');
+      this.svg.setPointerCapture(e.pointerId);
+    });
+
+    this.svg.addEventListener('pointermove', (e) => {
+      if (!this.isPanning) return;
+      this.transform.x = e.clientX - this.panStart.x;
+      this.transform.y = e.clientY - this.panStart.y;
+      this.applyTransform();
+    });
+
+    const endPan = () => {
+      if (!this.isPanning) return;
+      this.isPanning = false;
+      this.svg.classList.remove('panning');
+    };
+    this.svg.addEventListener('pointerup', endPan);
+    this.svg.addEventListener('pointercancel', endPan);
+
+    // Click on empty background deselects
+    this.bgRect.addEventListener('click', () => {
+      if (this.onSelectPerson) this.onSelectPerson(null);
+    });
+
+    // Wheel zoom centered on cursor
+    this.svg.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const rect = this.svg.getBoundingClientRect();
+        const cursorX = e.clientX - rect.left;
+        const cursorY = e.clientY - rect.top;
+
+        const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
+        const nextScale = Math.min(2.5, Math.max(0.25, this.transform.scale * zoomFactor));
+        const ratio = nextScale / this.transform.scale;
+
+        this.transform.x = cursorX - (cursorX - this.transform.x) * ratio;
+        this.transform.y = cursorY - (cursorY - this.transform.y) * ratio;
+        this.transform.scale = nextScale;
+        this.applyTransform();
+      },
+      { passive: false }
+    );
+  }
+
+  applyTransform() {
+    const { x, y, scale } = this.transform;
+    this.viewport.setAttribute('transform', `translate(${x}, ${y}) scale(${scale})`);
+  }
+
+  zoomBy(factor) {
+    const rect = this.svg.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const nextScale = Math.min(2.5, Math.max(0.25, this.transform.scale * factor));
+    const ratio = nextScale / this.transform.scale;
+    this.transform.x = cx - (cx - this.transform.x) * ratio;
+    this.transform.y = cy - (cy - this.transform.y) * ratio;
+    this.transform.scale = nextScale;
+    this.applyTransform();
+  }
+
+  fitToView() {
+    if (!this.lastLayout || this.lastLayout.nodes.length === 0) {
+      this.transform = { x: 0, y: 0, scale: 1 };
+      this.applyTransform();
+      return;
+    }
+
+    const rect = this.svg.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const { minX, minY, maxX, maxY } = this.lastLayout.bounds;
+    const contentW = Math.max(120, maxX - minX);
+    const contentH = Math.max(120, maxY - minY);
+    const pad = 64;
+
+    const scaleX = (rect.width - pad * 2) / contentW;
+    const scaleY = (rect.height - pad * 2) / contentH;
+    const scale = Math.min(1.15, Math.max(0.3, Math.min(scaleX, scaleY)));
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    this.transform.scale = scale;
+    this.transform.x = rect.width / 2 - centerX * scale;
+    this.transform.y = rect.height / 2 - centerY * scale;
+    this.applyTransform();
+  }
+
+  render(people, selectedId = null) {
+    this.selectedId = selectedId;
+    const layout = computeFamilyLayout(people);
+    this.lastLayout = layout;
+
+    this.edgesLayer.innerHTML = '';
+    this.nodesLayer.innerHTML = '';
+    this.clipDefs.innerHTML = '';
+
+    // 1. Render parent-child connectors
+    for (const conn of layout.familyConnectors) {
+      const { stemX, stemStartY, railY, childTopY, childXs } = conn;
+      const minChildX = Math.min(...childXs, stemX);
+      const maxChildX = Math.max(...childXs, stemX);
+
+      // Vertical stem from parent anchor to sibling rail
+      this.edgesLayer.appendChild(
+        svgEl('line', {
+          x1: stemX,
+          y1: stemStartY,
+          x2: stemX,
+          y2: railY,
+          stroke: '#94A3B8',
+          'stroke-width': 2,
+          'stroke-linecap': 'round',
+        })
+      );
+
+      // Horizontal sibling rail
+      if (minChildX !== maxChildX) {
+        this.edgesLayer.appendChild(
+          svgEl('line', {
+            x1: minChildX,
+            y1: railY,
+            x2: maxChildX,
+            y2: railY,
+            stroke: '#94A3B8',
+            'stroke-width': 2,
+            'stroke-linecap': 'round',
+          })
+        );
+      }
+
+      // Vertical drops to each child
+      for (const cx of childXs) {
+        this.edgesLayer.appendChild(
+          svgEl('line', {
+            x1: cx,
+            y1: railY,
+            x2: cx,
+            y2: childTopY,
+            stroke: '#94A3B8',
+            'stroke-width': 2,
+            'stroke-linecap': 'round',
+          })
+        );
+      }
+    }
+
+    // 2. Render marriage bars
+    for (const m of layout.marriageLines) {
+      this.edgesLayer.appendChild(
+        svgEl('line', {
+          x1: m.x1,
+          y1: m.y1,
+          x2: m.x2,
+          y2: m.y2,
+          stroke: '#F472B6',
+          'stroke-width': 2.5,
+          'stroke-dasharray': '5 3',
+        })
+      );
+      const mx = (m.x1 + m.x2) / 2;
+      const my = (m.y1 + m.y2) / 2;
+      this.edgesLayer.appendChild(
+        svgEl('circle', {
+          cx: mx,
+          cy: my,
+          r: 4.5,
+          fill: '#FFFFFF',
+          stroke: '#EC4899',
+          'stroke-width': 2,
+        })
+      );
+    }
+
+    // 3. Render person nodes
+    const size = LAYOUT.NODE_SIZE;
+    const half = size / 2;
+
+    for (const node of layout.nodes) {
+      const { person, x, y } = node;
+      const isSelected = person.id === selectedId;
+      const isMale = person.gender === 'M';
+      const isDeceased = person.isDeceased;
+
+      // Color palette based on gender & deceased state
+      let strokeColor = isMale ? '#2563EB' : '#EC4899';
+      let fillColor = isMale ? '#DBEAFE' : '#FCE7F3';
+      let iconColor = isMale ? '#60A5FA' : '#F472B6';
+      let nameColor = '#0F172A';
+
+      if (isDeceased) {
+        strokeColor = '#6B7280';
+        fillColor = '#E5E7EB';
+        iconColor = '#9CA3AF';
+        nameColor = '#6B7280';
+      }
+
+      const g = svgEl('g', {
+        class: `person-node${isSelected ? ' selected' : ''}${isDeceased ? ' deceased' : ''}`,
+        transform: `translate(${x}, ${y})`,
+        'data-id': person.id,
+        style: 'cursor: pointer;',
+      });
+
+      // Selection halo
+      if (isSelected) {
+        if (isMale) {
+          g.appendChild(
+            svgEl('rect', {
+              x: -half - 6,
+              y: -half - 6,
+              width: size + 12,
+              height: size + 12,
+              rx: 20,
+              ry: 20,
+              fill: 'none',
+              stroke: isDeceased ? '#6B7280' : '#3B82F6',
+              'stroke-width': 3,
+              opacity: '0.45',
+            })
+          );
+        } else {
+          g.appendChild(
+            svgEl('circle', {
+              cx: 0,
+              cy: 0,
+              r: half + 6,
+              fill: 'none',
+              stroke: isDeceased ? '#6B7280' : '#EC4899',
+              'stroke-width': 3,
+              opacity: '0.45',
+            })
+          );
+        }
+      }
+
+      // Base shape (filled background)
+      if (isMale) {
+        g.appendChild(
+          svgEl('rect', {
+            x: -half,
+            y: -half,
+            width: size,
+            height: size,
+            rx: 14,
+            ry: 14,
+            fill: fillColor,
+            filter: 'url(#node-shadow)',
+          })
+        );
+      } else {
+        g.appendChild(
+          svgEl('circle', {
+            cx: 0,
+            cy: 0,
+            r: half,
+            fill: fillColor,
+            filter: 'url(#node-shadow)',
+          })
+        );
+      }
+
+      // Face photo OR silhouette avatar inside the shape
+      if (person.photoDataUrl) {
+        const clipId = `clip-${person.id}`;
+        const clipPath = svgEl('clipPath', { id: clipId });
+        if (isMale) {
+          clipPath.appendChild(
+            svgEl('rect', {
+              x: -half + 2,
+              y: -half + 2,
+              width: size - 4,
+              height: size - 4,
+              rx: 12,
+              ry: 12,
+            })
+          );
+        } else {
+          clipPath.appendChild(
+            svgEl('circle', {
+              cx: 0,
+              cy: 0,
+              r: half - 2,
+            })
+          );
+        }
+        this.clipDefs.appendChild(clipPath);
+
+        const img = svgEl('image', {
+          href: person.photoDataUrl,
+          x: -half,
+          y: -half,
+          width: size,
+          height: size,
+          preserveAspectRatio: 'xMidYMid slice',
+          'clip-path': `url(#${clipId})`,
+        });
+        if (isDeceased) {
+          img.setAttribute('filter', 'url(#grayscale-filter)');
+          img.setAttribute('opacity', '0.88');
+        }
+        g.appendChild(img);
+      } else {
+        // Clean minimalist avatar silhouette
+        const avatarGroup = svgEl('g', { fill: iconColor, opacity: '0.85' });
+        avatarGroup.appendChild(svgEl('circle', { cx: 0, cy: -10, r: 12 }));
+        avatarGroup.appendChild(
+          svgEl('path', {
+            d: 'M -20 22 C -20 7, 20 7, 20 22 Z',
+          })
+        );
+        g.appendChild(avatarGroup);
+      }
+
+      // Crisp border stroke on top of photo/fill so gender shape is always unmistakable
+      if (isMale) {
+        g.appendChild(
+          svgEl('rect', {
+            x: -half,
+            y: -half,
+            width: size,
+            height: size,
+            rx: 14,
+            ry: 14,
+            fill: 'none',
+            stroke: strokeColor,
+            'stroke-width': isSelected ? 4 : 3.2,
+          })
+        );
+      } else {
+        g.appendChild(
+          svgEl('circle', {
+            cx: 0,
+            cy: 0,
+            r: half,
+            fill: 'none',
+            stroke: strokeColor,
+            'stroke-width': isSelected ? 4 : 3.2,
+          })
+        );
+      }
+
+      // Deceased "故" badge
+      if (isDeceased) {
+        const badgeG = svgEl('g', { transform: `translate(${half - 8}, ${-half + 8})` });
+        badgeG.appendChild(
+          svgEl('circle', {
+            cx: 0,
+            cy: 0,
+            r: 11,
+            fill: '#4B5563',
+            stroke: '#FFFFFF',
+            'stroke-width': 2,
+          })
+        );
+        const badgeText = svgEl('text', {
+          x: 0,
+          y: 3.5,
+          'text-anchor': 'middle',
+          fill: '#FFFFFF',
+          'font-size': 10,
+          'font-weight': 700,
+        });
+        badgeText.textContent = '故';
+        badgeG.appendChild(badgeText);
+        g.appendChild(badgeG);
+      }
+
+      // Name label below shape
+      const nameText = svgEl('text', {
+        x: 0,
+        y: half + 20,
+        'text-anchor': 'middle',
+        fill: nameColor,
+        'font-size': 14,
+        'font-weight': 700,
+        class: 'node-name-label',
+      });
+      nameText.textContent = person.name;
+      g.appendChild(nameText);
+
+      // Sub-label (years or note)
+      const years =
+        person.birthYear || person.deathYear
+          ? `${person.birthYear || ''}${person.isDeceased || person.deathYear ? ' ~ ' + (person.deathYear || '') : ''}`.trim()
+          : '';
+      const subStr = [person.note, years].filter(Boolean).join(' · ');
+
+      if (subStr) {
+        const subText = svgEl('text', {
+          x: 0,
+          y: half + 36,
+          'text-anchor': 'middle',
+          fill: isDeceased ? '#9CA3AF' : '#64748B',
+          'font-size': 11,
+          'font-weight': 500,
+        });
+        subText.textContent = subStr.length > 18 ? subStr.slice(0, 17) + '…' : subStr;
+        g.appendChild(subText);
+      }
+
+      g.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.onSelectPerson) this.onSelectPerson(person.id);
+      });
+
+      this.nodesLayer.appendChild(g);
+    }
+
+    this.applyTransform();
+  }
+
+  /**
+   * Export current graph as a high-resolution PNG image
+   */
+  exportPng(filename = 'family_tree.png') {
+    if (!this.lastLayout || this.lastLayout.nodes.length === 0) return;
+
+    const { minX, minY, maxX, maxY } = this.lastLayout.bounds;
+    const pad = 50;
+    const width = Math.ceil(maxX - minX + pad * 2);
+    const height = Math.ceil(maxY - minY + pad * 2);
+
+    const clone = this.svg.cloneNode(true);
+    clone.setAttribute('xmlns', SVG_NS);
+    clone.setAttribute('width', width);
+    clone.setAttribute('height', height);
+    clone.setAttribute('viewBox', `${minX - pad} ${minY - pad} ${width} ${height}`);
+
+    // Replace dotted bg with clean white background for exported image
+    const bg = clone.querySelector('.canvas-bg');
+    if (bg) {
+      bg.setAttribute('x', minX - pad);
+      bg.setAttribute('y', minY - pad);
+      bg.setAttribute('width', width);
+      bg.setAttribute('height', height);
+      bg.setAttribute('fill', '#FFFFFF');
+    }
+
+    // Reset viewport transform in clone
+    const vp = clone.querySelector('.viewport-group');
+    if (vp) vp.removeAttribute('transform');
+
+    const serializer = new XMLSerializer();
+    const svgStr = serializer.serializeToString(clone);
+    const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+
+      const pngUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = pngUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    };
+    img.src = url;
+  }
+}
