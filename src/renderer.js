@@ -692,7 +692,7 @@ export class FamilyTreeRenderer {
         });
 
         const titleEl = svgEl('title');
-        titleEl.textContent = `${getClanLabel(person.name)} 가계도로 이동 (배우자 수준까지 표시)`;
+        titleEl.textContent = `${getClanLabel(person.name)} 가계도로 이동`;
         homeBtn.appendChild(titleEl);
 
         homeBtn.appendChild(

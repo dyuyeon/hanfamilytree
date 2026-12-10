@@ -123,7 +123,7 @@ function openClanView(personId, { pushHistory = true } = {}) {
   clanFocalId = personId;
   setSelection([personId]);
   requestAnimationFrame(() => renderer.fitToView());
-  showToast(`${getClanLabel(person.name)} 가계도로 이동했습니다 (배우자 수준까지 표시).`);
+  showToast(`${getClanLabel(person.name)} 가계도로 이동했습니다.`);
 }
 
 function goClanBack() {
@@ -384,7 +384,7 @@ function renderAll() {
 
     clanBannerEl.classList.remove('hidden');
     clanBannerTitle.textContent = `🏠 ${getClanLabel(focal.name)}`;
-    clanBannerSub.textContent = `${focal.name} 기준 · 배우자 수준까지 표시`;
+    clanBannerSub.textContent = `${focal.name} 본가 및 이하 가족`;
     btnClanBack.classList.toggle('hidden', clanHistory.length === 0);
   } else {
     clanBannerEl.classList.add('hidden');

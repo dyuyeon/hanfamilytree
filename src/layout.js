@@ -41,9 +41,9 @@ export function getClanLabel(name) {
 /**
  * Build a clan-focused subgraph for a focal spouse person:
  * - Walks UP from focalPerson to their natal ancestors (if any)
- * - Walks DOWN from those ancestors to include natal siblings/family
- * - Includes focalPerson and their spouse(s), but STOPS at focalPerson's spouse level
- *   (does not expand focalPerson's children or focalPerson's spouse's parents/ancestors).
+ * - Walks DOWN from those ancestors to include natal siblings/family,
+ *   focalPerson + their spouse(s), and all descendant families formed below them
+ * - Does NOT pull in the spouse's parents/ancestors from the other clan.
  */
 export function buildClanSubgraph(peopleList, focalPersonId) {
   const byId = new Map(peopleList.map((p) => [p.id, p]));
@@ -103,12 +103,7 @@ export function buildClanSubgraph(peopleList, focalPersonId) {
       }
     }
 
-    // STOP expanding children below the focal person (spouse level cutoff)
-    if (p.id === focal.id) {
-      return;
-    }
-
-    // Collect children of this person
+    // Collect children and all descendant families below this person
     const kids = childrenByParent.get(p.id) || [];
     for (const kid of kids) {
       collectDown(kid.id);
