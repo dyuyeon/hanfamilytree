@@ -2,7 +2,7 @@ import { FamilyTreeStore } from './model.js';
 import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
 import { buildClanSubgraph, buildMainViewPeople, computeFamilyLayout, getClanLabel, hasNatalFamily } from './layout.js';
-import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js';
+import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js?v=14';
 import { backend, detectAndInitBackend } from './backend.js';
 import { isSupabaseConfigured } from './config.js';
 

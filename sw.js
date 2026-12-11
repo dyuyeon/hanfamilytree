@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hanfamilytree-pwa-v1';
+const CACHE_NAME = 'hanfamilytree-pwa-v2';
 const CORE_ASSETS = [
   './',
   './index.html',

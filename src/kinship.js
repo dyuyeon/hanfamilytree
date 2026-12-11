@@ -669,12 +669,13 @@ export function computeKinshipMap(peopleList, rootId) {
     }
   }
 
-  // 5. Child-in-law's family (사돈, 사부인, 사장, 노사장, 노사부인, 사돈도령, 사돈처녀)
+  // 5. Child-in-law's family (사돈, 사부인, 사장, 노사장, 노사부인, 사돈도령, 사돈처녀 + 그들의 배우자)
   const myChildren = childrenByParent.get(base.id) || [];
   for (const child of myChildren) {
     for (const cSpouseId of child.spouseIds) {
       const cSpouse = byId.get(cSpouseId);
       if (!cSpouse) continue;
+      const sadonRelIds = [];
       for (const p of peopleList) {
         if (result.has(p.id)) continue;
         const b = findShortestBloodPath(cSpouse.id, p.id, byId, effectiveParentsById, childrenByParent);
@@ -685,7 +686,77 @@ export function computeKinshipMap(peopleList, rootId) {
             alt: resolved.alt,
             chon: '사돈',
           });
+          sadonRelIds.push(p.id);
         }
+      }
+      for (const srId of sadonRelIds) {
+        const sr = byId.get(srId);
+        if (!sr) continue;
+        for (const spId of sr.spouseIds) {
+          if (result.has(spId)) continue;
+          const sp = byId.get(spId);
+          if (sp) {
+            result.set(sp.id, {
+              title: sp.gender === 'M' ? '사돈' : '사부인',
+              chon: '사돈',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 6. Blood relative's spouse's natal family (형제·친척의 배우자 본가 -> 사돈)
+  for (const [bloodId] of bloodPaths.entries()) {
+    const rel = byId.get(bloodId);
+    if (!rel) continue;
+    for (const sid of rel.spouseIds) {
+      const sp = byId.get(sid);
+      if (!sp) continue;
+      for (const p of peopleList) {
+        if (result.has(p.id)) continue;
+        const b = findShortestBloodPath(sp.id, p.id, byId, effectiveParentsById, childrenByParent);
+        if (b) {
+          const resolved = b.up >= 1 && b.down <= 1
+            ? resolveSadonKinship(sp, p, b)
+            : { title: p.gender === 'M' ? '사돈' : '사부인' };
+          result.set(p.id, {
+            title: resolved.title,
+            alt: resolved.alt,
+            chon: '사돈',
+          });
+        }
+      }
+    }
+  }
+
+  // 7. Connected-component fallback: any remaining connected person (e.g. multi-hop in-laws / 사돈의 배우자)
+  const adj = new Map();
+  const linkEdge = (a, b) => {
+    if (!byId.has(a) || !byId.has(b)) return;
+    if (!adj.has(a)) adj.set(a, new Set());
+    if (!adj.has(b)) adj.set(b, new Set());
+    adj.get(a).add(b);
+    adj.get(b).add(a);
+  };
+  for (const p of peopleList) {
+    for (const pid of effectiveParentsById.get(p.id) || []) linkEdge(p.id, pid);
+    for (const sid of p.spouseIds) linkEdge(p.id, sid);
+  }
+  const seen = new Set([base.id]);
+  const q = [base.id];
+  while (q.length > 0) {
+    const curr = q.shift();
+    for (const nb of adj.get(curr) || []) {
+      if (seen.has(nb)) continue;
+      seen.add(nb);
+      q.push(nb);
+      if (!result.has(nb)) {
+        const p = byId.get(nb);
+        result.set(nb, {
+          title: p && p.gender === 'F' ? '사부인' : '사돈',
+          chon: '인척',
+        });
       }
     }
   }
