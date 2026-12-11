@@ -52,6 +52,24 @@ function isMarried(person) {
   return Boolean(person && Array.isArray(person.spouseIds) && person.spouseIds.length > 0);
 }
 
+function cousinOrSixTitle(prefix, base, target) {
+  const older = isOlderSibling(target, base);
+  const isBaseMale = base.gender === 'M';
+  const isTargetMale = target.gender === 'M';
+
+  if (older === true) {
+    if (isBaseMale) return `${prefix}${isTargetMale ? '형' : '누나'}`;
+    return `${prefix}${isTargetMale ? '오빠' : '언니'}`;
+  }
+  if (older === false) {
+    return `${prefix}${isTargetMale ? '남동생' : '여동생'}`;
+  }
+  if (isBaseMale) {
+    return `${prefix}${isTargetMale ? '형/남동생' : '누나/여동생'}`;
+  }
+  return `${prefix}${isTargetMale ? '오빠/남동생' : '언니/여동생'}`;
+}
+
 function siblingTitle(base, target) {
   const older = isOlderSibling(target, base);
   const isBaseMale = base.gender === 'M';
@@ -220,11 +238,13 @@ function resolveBloodKinship(base, target, blood) {
     const parent = nodes[1];
     const parentSib = nodes[3];
     const isMaternal = parent && parent.gender === 'F';
+    let prefix = '사촌';
     if (isMaternal) {
-      return { title: parentSib && parentSib.gender === 'F' ? '이종사촌' : '외사촌' };
+      prefix = parentSib && parentSib.gender === 'F' ? '이종사촌' : '외사촌';
+    } else if (parentSib && parentSib.gender === 'F') {
+      prefix = '고종사촌';
     }
-    if (parentSib && parentSib.gender === 'F') return { title: '고종사촌' };
-    return { title: '사촌' };
+    return { title: cousinOrSixTitle(prefix, base, target) };
   }
 
   // Cousin's children: 사촌 / 이종사촌 / 고종사촌 / 외사촌의 아들·딸 -> 조카 (up=2, down=3)
@@ -281,17 +301,9 @@ function resolveBloodKinship(base, target, blood) {
     return { title: isTargetMale ? '아저씨' : '고모아주머니' };
   }
 
-  // 6촌 (up=3, down=3): "육촌" 대신 형/누나/오빠/언니 (연하일 경우 동생)로 호칭
+  // 6촌 (up=3, down=3): "육촌" 대신 형/남동생, 누나/여동생, 오빠/남동생, 언니/여동생으로 호칭
   if (up === 3 && down === 3) {
-    const older = isOlderSibling(target, base);
-    const isBaseMale = base.gender === 'M';
-    if (older === false) {
-      return { title: isTargetMale ? '남동생' : '여동생' };
-    }
-    if (isBaseMale) {
-      return { title: isTargetMale ? '형' : '누나', alt: older === null ? (isTargetMale ? '형/남동생' : '누나/여동생') : undefined };
-    }
-    return { title: isTargetMale ? '오빠' : '언니', alt: older === null ? (isTargetMale ? '오빠/남동생' : '언니/여동생') : undefined };
+    return { title: cousinOrSixTitle('', base, target) };
   }
 
   return { title: `${up + down}촌` };

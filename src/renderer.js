@@ -722,7 +722,13 @@ export class FamilyTreeRenderer {
         const kinshipY = isUnknownName ? half + 24 : half + 38;
         const chonLabel = kinshipEntry.chon || '기준';
         const callLabel = isRootSelf ? '나' : kinshipEntry.title;
-        const callFontSize = isRootSelf ? 12 : callLabel.length >= 6 ? 10.5 : 11.5;
+        const callFontSize = isRootSelf
+          ? 12
+          : callLabel.length >= 8
+            ? 9.5
+            : callLabel.length >= 6
+              ? 10.5
+              : 11.5;
 
         const pillW = Math.max(28, Math.ceil(estimateTextWidth(chonLabel, 10) + 12));
         const pillH = 17;
