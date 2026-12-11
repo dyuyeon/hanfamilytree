@@ -722,11 +722,12 @@ export class FamilyTreeRenderer {
         const kinshipY = isUnknownName ? half + 24 : half + 38;
         const chonLabel = kinshipEntry.chon || '기준';
         const callLabel = isRootSelf ? '나' : kinshipEntry.title;
+        const callFontSize = isRootSelf ? 12 : callLabel.length >= 6 ? 10.5 : 11.5;
 
         const pillW = Math.max(28, Math.ceil(estimateTextWidth(chonLabel, 10) + 12));
         const pillH = 17;
         const gap = 5;
-        const callW = estimateTextWidth(callLabel, 11.5);
+        const callW = estimateTextWidth(callLabel, callFontSize);
         const totalW = pillW + gap + callW;
         const startX = -totalW / 2;
 
@@ -734,6 +735,12 @@ export class FamilyTreeRenderer {
           class: 'node-kinship-group',
           transform: `translate(0, ${kinshipY})`,
         });
+
+        if (kinshipEntry.alt) {
+          const kTitle = svgEl('title');
+          kTitle.textContent = `${chonLabel} · ${kinshipEntry.alt}`;
+          kGroup.appendChild(kTitle);
+        }
 
         kGroup.appendChild(
           svgEl('rect', {
@@ -767,7 +774,7 @@ export class FamilyTreeRenderer {
           y: 2.8,
           'text-anchor': 'start',
           fill: isRootSelf ? '#2563EB' : '#475569',
-          'font-size': isRootSelf ? 12 : 11.5,
+          'font-size': callFontSize,
           'font-weight': isRootSelf ? 700 : 600,
           class: 'node-kinship-label',
         });

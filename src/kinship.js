@@ -1,8 +1,8 @@
 /**
  * Korean Kinship (가족 호칭) Resolver & Unknown-Person Clue Generator
  *
- * Computes Korean family titles relative to a chosen focal person ("나")
- * using the relational graph (parentIds, spouseIds, gender, siblingOrder, birthYear).
+ * Implements the user's exact Korean family title specification relative to
+ * a chosen focal person ("나") using (parentIds, spouseIds, gender, siblingOrder, birthYear).
  */
 
 function compareBirthOrder(a, b) {
@@ -21,7 +21,27 @@ function isOlderSibling(target, base) {
   const cmp = compareBirthOrder(target, base);
   if (cmp < 0) return true;
   if (cmp > 0) return false;
-  return null; // unknown
+  return null;
+}
+
+function getKoreanSurname(person) {
+  const name = (person?.name || '').trim();
+  if (!name) return '';
+  const compounds = ['남궁', '제갈', '선우', '독고', '황보', '사공', '서문', '소봉', '어금', '장곡'];
+  for (const cs of compounds) {
+    if (name.startsWith(cs)) return cs;
+  }
+  if (/^[가-힣]/.test(name)) return name[0];
+  return '';
+}
+
+function formatSeobang(person, fallback) {
+  const surname = getKoreanSurname(person);
+  return surname ? `${surname}서방` : fallback;
+}
+
+function isMarried(person) {
+  return Boolean(person && Array.isArray(person.spouseIds) && person.spouseIds.length > 0);
 }
 
 function siblingTitle(base, target) {
@@ -46,25 +66,30 @@ function siblingSpouseTitle(base, sibling, spouse) {
 
   if (isBaseMale) {
     if (isSibMale) {
-      if (older === true) return '형수';
-      if (older === false) return '제수';
-      return '형수/제수';
+      if (older === true) return { title: '형수님', alt: '형수님, 아주머님, 아주머니' };
+      if (older === false) return { title: '제수씨', alt: '제수씨, 계수씨' };
+      return { title: '형수님/제수씨', alt: '형수님, 제수씨, 계수씨' };
     }
-    if (older === true) return '매형';
-    if (older === false) return '매제';
-    return '매형/매제';
-  } else {
-    if (isSibMale) return '올케';
-    if (older === true) return '형부';
-    if (older === false) return '제부';
-    return '형부/제부';
+    if (older === true) return { title: '매형', alt: '매형, 자부, 매부' };
+    if (older === false) {
+      return { title: formatSeobang(spouse, '매제'), alt: '~서방, 매부, 매제' };
+    }
+    return { title: formatSeobang(spouse, '매형/매제'), alt: '매형, 매제, 매부' };
   }
+
+  // Base is Female
+  if (isSibMale) {
+    if (older === true) return { title: '새언니', alt: '새언니, 언니' };
+    if (older === false) return { title: '올케', alt: '올케' };
+    return { title: '새언니/올케', alt: '새언니, 언니, 올케' };
+  }
+  if (older === true) return { title: '형부', alt: '형부' };
+  if (older === false) {
+    return { title: formatSeobang(spouse, '제부'), alt: '~서방, 제부' };
+  }
+  return { title: formatSeobang(spouse, '형부/제부'), alt: '형부, 제부' };
 }
 
-/**
- * Find shortest path from rootId to all reachable nodes via blood & marriage edges.
- * Edge types: 'parent' (up), 'child' (down), 'spouse' (marriage)
- */
 function buildGraphMaps(peopleList) {
   const byId = new Map(peopleList.map((p) => [p.id, p]));
   const childrenByParent = new Map();
@@ -79,12 +104,9 @@ function buildGraphMaps(peopleList) {
 }
 
 function findShortestBloodPath(fromId, toId, byId, childrenByParent) {
-  // BFS using only 'parent' and 'child' edges (bloodline)
-  // Returns { up: number, down: number, nodes: Person[] } or null
   if (fromId === toId) return { up: 0, down: 0, nodes: [byId.get(fromId)] };
 
   const visited = new Set([fromId]);
-  // Track state: can go up, then down (never down then up to avoid weird detour through child's other parent)
   const queue = [{ id: fromId, up: 0, down: 0, path: [fromId] }];
 
   while (queue.length > 0) {
@@ -92,7 +114,6 @@ function findShortestBloodPath(fromId, toId, byId, childrenByParent) {
     const p = byId.get(curr.id);
     if (!p) continue;
 
-    // Can go UP only if we haven't gone down yet
     if (curr.down === 0) {
       for (const pid of p.parentIds) {
         if (!byId.has(pid) || visited.has(pid)) continue;
@@ -105,7 +126,6 @@ function findShortestBloodPath(fromId, toId, byId, childrenByParent) {
       }
     }
 
-    // Can always go DOWN
     const kids = childrenByParent.get(curr.id) || [];
     for (const kid of kids) {
       if (visited.has(kid.id)) continue;
@@ -125,52 +145,52 @@ function resolveBloodKinship(base, target, blood) {
   const { up, down, nodes } = blood;
   const isTargetMale = target.gender === 'M';
 
-  if (up === 0 && down === 0) return '나';
+  if (up === 0 && down === 0) return { title: '나', alt: '나 (기준인)' };
 
   // Direct ancestors (직계 존속)
   if (down === 0) {
-    if (up === 1) return isTargetMale ? '아버지' : '어머니';
+    if (up === 1) return { title: isTargetMale ? '아버지' : '어머니' };
     const firstParent = nodes[1];
     const isMaternal = firstParent && firstParent.gender === 'F';
     if (up === 2) {
-      if (isMaternal) return isTargetMale ? '외할아버지' : '외할머니';
-      return isTargetMale ? '할아버지' : '할머니';
+      if (isMaternal) return { title: isTargetMale ? '외할아버지' : '외할머니' };
+      return { title: isTargetMale ? '할아버지' : '할머니' };
     }
     if (up === 3) {
-      if (isMaternal) return isTargetMale ? '외증조할아버지' : '외증조할머니';
-      return isTargetMale ? '증조할아버지' : '증조할머니';
+      if (isMaternal) return { title: isTargetMale ? '외증조할아버지' : '외증조할머니' };
+      return { title: isTargetMale ? '증조할아버지' : '증조할머니' };
     }
-    if (up === 4) return isTargetMale ? '고조할아버지' : '고조할머니';
-    return `${up}대조`;
+    if (up === 4) return { title: isTargetMale ? '고조할아버지' : '고조할머니' };
+    return { title: `${up}대조` };
   }
 
   // Direct descendants (직계 비속)
   if (up === 0) {
-    if (down === 1) return isTargetMale ? '아들' : '딸';
+    if (down === 1) return { title: isTargetMale ? '아들' : '딸' };
     const firstChild = nodes[1];
     const isDaughterLine = firstChild && firstChild.gender === 'F';
     if (down === 2) {
-      if (isDaughterLine) return isTargetMale ? '외손자' : '외손녀';
-      return isTargetMale ? '손자' : '손녀';
+      if (isDaughterLine) return { title: isTargetMale ? '외손자' : '외손녀' };
+      return { title: isTargetMale ? '손자' : '손녀' };
     }
-    if (down === 3) return isTargetMale ? '증손자' : '증손녀';
-    if (down === 4) return isTargetMale ? '고손자' : '고손녀';
-    return `${down}대손`;
+    if (down === 3) return { title: isTargetMale ? '증손자' : '증손녀' };
+    if (down === 4) return { title: isTargetMale ? '고손자' : '고손녀' };
+    return { title: `${down}대손` };
   }
 
   // Siblings (up=1, down=1)
   if (up === 1 && down === 1) {
-    return siblingTitle(base, target);
+    return { title: siblingTitle(base, target) };
   }
 
-  // Nephew / Niece (up=1, down=2)
+  // Sibling's children: 형·아우의 아들·딸 -> 조카 (up=1, down=2)
   if (up === 1 && down === 2) {
-    return '조카';
+    return { title: '조카', alt: '조카 (이름 부름)' };
   }
 
-  // Grand-nephew / Grand-niece (up=1, down=3)
+  // Nephew/Niece's child: 조카의 아들/딸 -> 손자/손녀 (up=1, down=3)
   if (up === 1 && down === 3) {
-    return '조카손주';
+    return { title: isTargetMale ? '손자' : '손녀', alt: `${isTargetMale ? '손자' : '손녀'} (이름 부름)` };
   }
 
   // Uncles / Aunts (up=2, down=1)
@@ -178,13 +198,13 @@ function resolveBloodKinship(base, target, blood) {
     const parent = nodes[1];
     const isMaternal = parent && parent.gender === 'F';
     if (isMaternal) {
-      return isTargetMale ? '외삼촌' : '이모';
+      return { title: isTargetMale ? '외삼촌' : '이모' };
     }
-    if (!isTargetMale) return '고모';
+    if (!isTargetMale) return { title: '고모' };
     const older = isOlderSibling(target, parent);
-    if (older === true) return '큰아버지';
-    if (older === false) return '작은아버지';
-    return '삼촌';
+    if (older === true) return { title: '큰아버지' };
+    if (older === false) return { title: '작은아버지' };
+    return { title: '작은아버지', alt: '큰아버지/작은아버지' };
   }
 
   // First cousins (up=2, down=2)
@@ -193,88 +213,177 @@ function resolveBloodKinship(base, target, blood) {
     const parentSib = nodes[3];
     const isMaternal = parent && parent.gender === 'F';
     if (isMaternal) {
-      return parentSib && parentSib.gender === 'F' ? '이종사촌' : '외사촌';
+      return { title: parentSib && parentSib.gender === 'F' ? '이종사촌' : '외사촌' };
     }
-    if (parentSib && parentSib.gender === 'F') return '고종사촌';
-    return '사촌';
+    if (parentSib && parentSib.gender === 'F') return { title: '고종사촌' };
+    return { title: '사촌' };
+  }
+
+  // Cousin's children: 사촌 / 이종사촌 / 고종사촌 / 외사촌의 아들·딸 -> 조카 (up=2, down=3)
+  if (up === 2 && down === 3) {
+    return { title: '조카', alt: '조카 (이름 부름)' };
   }
 
   // Great-uncle / Great-aunt (up=3, down=1)
   if (up === 3 && down === 1) {
     const gp = nodes[2];
     const isMaternal = nodes[1] && nodes[1].gender === 'F';
-    if (isMaternal) return isTargetMale ? '외종조부' : '외대고모';
-    if (!isTargetMale) return '대고모';
+    const isGpFemale = gp && gp.gender === 'F';
+
+    // 아버지·어머니의 이모 (grandmother's sister) -> 이모할머니
+    if (isGpFemale && !isTargetMale) {
+      return { title: '이모할머니' };
+    }
+    // 외할머니의 남자 형제 -> 외삼촌할아버지
+    if (isMaternal && isGpFemale && isTargetMale) {
+      return { title: '외삼촌할아버지' };
+    }
+    // 아버지의 고모 (paternal grandfather's sister) -> 고모할머니
+    if (!isMaternal && !isTargetMale) {
+      return { title: '고모할머니' };
+    }
+    // 외할아버지의 남자 형제
+    if (isMaternal && isTargetMale) {
+      return { title: '외삼촌할아버지' };
+    }
+    // 친할아버지의 남자 형제 (종조부)
     const older = isOlderSibling(target, gp);
-    if (older === true) return '큰할아버지';
-    if (older === false) return '작은할아버지';
-    return '종조부';
+    if (older === true) return { title: '큰할아버지' };
+    if (older === false) return { title: '작은할아버지' };
+    return { title: '종조부' };
   }
 
-  // 5촌 당숙 / 5촌 조카
-  const chon = up + down;
-  if (up === 3 && down === 2) return isTargetMale ? '당숙(5촌)' : '당고모(5촌)';
-  if (up === 2 && down === 3) return '5촌 조카';
-  if (up === 3 && down === 3) return '육촌';
+  // Parent's first cousin: 아버지/어머니의 사촌 (up=3, down=2)
+  if (up === 3 && down === 2) {
+    const parent = nodes[1];
+    const isMaternal = parent && parent.gender === 'F';
+    if (isMaternal) {
+      return { title: isTargetMale ? '외삼촌아저씨' : '이모아주머니' };
+    }
+    return { title: isTargetMale ? '아저씨' : '고모아주머니' };
+  }
 
-  return `${chon}촌`;
+  // Parent's 6촌 (up=4, down=3)
+  if (up === 4 && down === 3) {
+    const parent = nodes[1];
+    const isMaternal = parent && parent.gender === 'F';
+    if (isMaternal) {
+      return { title: isTargetMale ? '외삼촌아저씨' : '이모아주머니' };
+    }
+    return { title: isTargetMale ? '아저씨' : '고모아주머니' };
+  }
+
+  if (up === 3 && down === 3) return { title: '육촌' };
+
+  return { title: `${up + down}촌` };
 }
 
 function resolveSpouseOfBlood(base, bloodRel, blood, spouse) {
   const { up, down, nodes } = blood;
   const isSpouseMale = spouse.gender === 'M';
 
-  // Direct ancestor's spouse (handles cases where only 1 parent is listed in parentIds)
+  // Direct ancestor's spouse
   if (down === 0) {
-    if (up === 1) return isSpouseMale ? '아버지' : '어머니';
+    if (up === 1) return { title: isSpouseMale ? '아버지' : '어머니' };
     const isMaternal = nodes[1] && nodes[1].gender === 'F';
     if (up === 2) {
-      if (isMaternal) return isSpouseMale ? '외할아버지' : '외할머니';
-      return isSpouseMale ? '할아버지' : '할머니';
+      if (isMaternal) return { title: isSpouseMale ? '외할아버지' : '외할머니' };
+      return { title: isSpouseMale ? '할아버지' : '할머니' };
     }
     if (up === 3) {
-      if (isMaternal) return isSpouseMale ? '외증조할아버지' : '외증조할머니';
-      return isSpouseMale ? '증조할아버지' : '증조할머니';
+      if (isMaternal) return { title: isSpouseMale ? '외증조할아버지' : '외증조할머니' };
+      return { title: isSpouseMale ? '증조할아버지' : '증조할머니' };
     }
-    if (up === 4) return isSpouseMale ? '고조할아버지' : '고조할머니';
+    if (up === 4) return { title: isSpouseMale ? '고조할아버지' : '고조할머니' };
   }
 
   // Child's spouse
-  if (up === 0 && down === 1) return isSpouseMale ? '사위' : '며느리';
-  if (up === 0 && down === 2) return isSpouseMale ? '손서' : '손부';
+  if (up === 0 && down === 1) return { title: isSpouseMale ? '사위' : '며느리' };
+  if (up === 0 && down === 2) return { title: isSpouseMale ? '손서' : '손부' };
 
   // Sibling's spouse
   if (up === 1 && down === 1) {
     return siblingSpouseTitle(base, bloodRel, spouse);
   }
 
-  // Nephew/Niece's spouse
-  if (up === 1 && down === 2) return isSpouseMale ? '조카사위' : '조카며느리';
+  // Nephew/Niece's spouse (조카의 아내 -> 조카며느리)
+  if (up === 1 && down === 2) {
+    return { title: isSpouseMale ? '조카사위' : '조카며느리' };
+  }
 
-  // Uncle/Aunt's spouse
+  // Uncle/Aunt's spouse (up=2, down=1)
   if (up === 2 && down === 1) {
     const parent = nodes[1];
     const isMaternal = parent && parent.gender === 'F';
     if (isMaternal) {
-      return bloodRel.gender === 'M' ? '외숙모' : '이모부';
+      return { title: bloodRel.gender === 'M' ? '외숙모' : '이모부' };
     }
-    if (bloodRel.gender === 'F') return '고모부';
+    if (bloodRel.gender === 'F') return { title: '고모부' };
     const older = isOlderSibling(bloodRel, parent);
-    if (older === true) return '큰어머니';
-    if (older === false) return '작은어머니';
-    return '숙모';
+    if (older === true) return { title: '큰어머니' };
+    if (older === false) return { title: '작은어머니' };
+    return { title: '작은어머니', alt: '큰어머니/작은어머니' };
   }
 
-  // Cousin's spouse
-  if (up === 2 && down === 2) return `${resolveBloodKinship(base, bloodRel, blood)} 배우자`;
+  // Cousin's spouse (up=2, down=2)
+  if (up === 2 && down === 2) {
+    const parent = nodes[1];
+    const parentSib = nodes[3];
+    const isMaternal = parent && parent.gender === 'F';
+    const older = isOlderSibling(bloodRel, base);
 
-  // Great-uncle/aunt spouse
+    // 이종사촌 배우자 (mother's sister's child's spouse)
+    if (isMaternal && parentSib && parentSib.gender === 'F') {
+      if (bloodRel.gender === 'M' && !isSpouseMale) {
+        if (older === true) return { title: '이종사촌형수', alt: '이종사촌형수, 이종사촌제수' };
+        if (older === false) return { title: '이종사촌제수', alt: '이종사촌형수, 이종사촌제수' };
+        return { title: '이종사촌형수', alt: '이종사촌형수, 이종사촌제수' };
+      }
+      if (bloodRel.gender === 'F' && isSpouseMale) {
+        return { title: '이종사촌매부', alt: '이종사촌매부, ~서방' };
+      }
+    }
+
+    // 아버지의 조카며느리 (친사촌 남자의 부인)
+    if (!isMaternal && parentSib && parentSib.gender === 'M' && bloodRel.gender === 'M' && !isSpouseMale) {
+      if (base.gender === 'F') return { title: '사촌올케', alt: '사촌형수, 사촌제수, 사촌올케' };
+      if (older === true) return { title: '사촌형수', alt: '사촌형수, 사촌제수, 사촌올케' };
+      if (older === false) return { title: '사촌제수', alt: '사촌형수, 사촌제수, 사촌올케' };
+      return { title: '사촌형수', alt: '사촌형수, 사촌제수, 사촌올케' };
+    }
+
+    const relInfo = resolveBloodKinship(base, bloodRel, blood);
+    return { title: `${relInfo.title} 배우자` };
+  }
+
+  // Cousin's child's spouse (사촌 아들의 아내 / 이질의 아내 -> 조카며느리)
+  if (up === 2 && down === 3) {
+    return { title: isSpouseMale ? '조카사위' : '조카며느리' };
+  }
+
+  // Great-uncle/aunt spouse (up=3, down=1)
   if (up === 3 && down === 1) {
-    return bloodRel.gender === 'M' ? '종조모' : '대고모부';
+    const gp = nodes[2];
+    const isMaternal = nodes[1] && nodes[1].gender === 'F';
+    const isGpFemale = gp && gp.gender === 'F';
+    if (isMaternal && isGpFemale && bloodRel.gender === 'M') {
+      return { title: '외숙모할머니' };
+    }
+    return { title: bloodRel.gender === 'M' ? '종조모' : '대고모부' };
   }
 
-  const baseTitle = resolveBloodKinship(base, bloodRel, blood);
-  return `${baseTitle} 배우자`;
+  // Parent's cousin / 6촌's spouse (up=3,down=2 or up=4,down=3)
+  if ((up === 3 && down === 2) || (up === 4 && down === 3)) {
+    if (bloodRel.gender === 'M' && !isSpouseMale) {
+      return { title: '아주머니' };
+    }
+    if (bloodRel.gender === 'F' && isSpouseMale) {
+      return { title: '고모부아저씨' };
+    }
+  }
+
+  const baseInfo = resolveBloodKinship(base, bloodRel, blood);
+  return { title: `${baseInfo.title} 배우자` };
 }
 
 function resolveInLawFromSpouse(base, spouse, target, bloodFromSpouse) {
@@ -284,43 +393,56 @@ function resolveInLawFromSpouse(base, spouse, target, bloodFromSpouse) {
 
   // Spouse's parents
   if (up === 1 && down === 0) {
-    if (isBaseMale) return isTargetMale ? '장인어른' : '장모님';
-    return isTargetMale ? '시아버지' : '시어머니';
+    if (isBaseMale) {
+      return isTargetMale
+        ? { title: '장인어른', alt: '장인어른, 아버님' }
+        : { title: '장모님', alt: '장모님, 어머님' };
+    }
+    return { title: isTargetMale ? '아버님' : '어머님' };
   }
 
   // Spouse's grandparents
   if (up === 2 && down === 0) {
-    if (isBaseMale) return isTargetMale ? '처조부' : '처조모';
-    return isTargetMale ? '시할아버지' : '시할머니';
+    if (isBaseMale) return { title: isTargetMale ? '처조부' : '처조모' };
+    return { title: isTargetMale ? '시할아버지' : '시할머니' };
   }
 
   // Spouse's siblings
   if (up === 1 && down === 1) {
     const older = isOlderSibling(target, spouse);
     if (isBaseMale) {
-      if (isTargetMale) return '처남';
-      if (older === true) return '처형';
-      if (older === false) return '처제';
-      return '처형/처제';
-    } else {
       if (isTargetMale) {
-        if (older === true) return '아주버님';
-        if (older === false) return '도련님';
-        return '시숙/도련님';
+        if (older === true) return { title: '형님', alt: '형님(손윗), 동서' };
+        if (older === false) return { title: '처남' };
+        return { title: '처남' };
       }
-      if (older === true) return '형님(시누이)';
-      if (older === false) return '아가씨';
-      return '시누이';
+      if (older === true) return { title: '처형' };
+      if (older === false) return { title: '처제' };
+      return { title: '처형/처제' };
     }
+
+    // Base is Female (시가)
+    if (isTargetMale) {
+      if (older === true) return { title: '아주버님' };
+      if (older === false) {
+        return isMarried(target)
+          ? { title: '서방님', alt: '도련님(미혼), 서방님(기혼)' }
+          : { title: '도련님', alt: '도련님(미혼), 서방님(기혼)' };
+      }
+      return { title: '도련님', alt: '도련님(미혼), 서방님(기혼)' };
+    }
+    if (older === true) return { title: '형님' };
+    if (older === false) return { title: '아가씨' };
+    return { title: '아가씨', alt: '형님(손윗)/아가씨(손아래)' };
   }
 
   // Spouse's nephew/niece
   if (up === 1 && down === 2) {
-    return isBaseMale ? '처조카' : '시조카';
+    return { title: isBaseMale ? '처조카' : '시조카' };
   }
 
   const raw = resolveBloodKinship(spouse, target, bloodFromSpouse);
-  return isBaseMale ? `처가 ${raw}` : `시가 ${raw}`;
+  return { title: isBaseMale ? `처가 ${raw.title}` : `시가 ${raw.title}` };
 }
 
 function resolveSpouseOfInLaw(base, spouse, inLawRel, bloodFromSpouse, target) {
@@ -331,22 +453,57 @@ function resolveSpouseOfInLaw(base, spouse, inLawRel, bloodFromSpouse, target) {
   if (up === 1 && down === 1) {
     const older = isOlderSibling(inLawRel, spouse);
     if (isBaseMale) {
-      return inLawRel.gender === 'M' ? '처남댁' : '동서';
-    } else {
+      // 아내 오빠의 아내 -> 아주머니, 아내 남동생의 아내 -> 처남댁
       if (inLawRel.gender === 'M') {
-        if (older === true) return '형님(동서)';
-        return '동서';
+        return older === true ? { title: '아주머니' } : { title: '처남댁' };
       }
-      return older === true ? '아주버님' : '서방님';
+      // 아내 언니의 남편 -> 형님(손윗), 동서; 아내 여동생의 남편 -> ~서방, 동서
+      if (older === true) return { title: '형님', alt: '형님(손윗), 동서' };
+      if (older === false) return { title: formatSeobang(target, '동서'), alt: '~서방, 동서' };
+      return { title: '동서', alt: '형님, ~서방, 동서' };
     }
+
+    // Base is Female (시가)
+    // 남편 형의 아내 -> 형님, 남편 남동생의 아내 -> 동서
+    if (inLawRel.gender === 'M') {
+      return older === true ? { title: '형님' } : { title: '동서' };
+    }
+    // 남편 누나의 남편 -> 아주버님, 남편 여동생의 남편 -> 서방님
+    return older === true ? { title: '아주버님' } : { title: '서방님' };
   }
 
-  const title = resolveInLawFromSpouse(base, spouse, inLawRel, bloodFromSpouse);
-  return `${title} 배우자`;
+  const info = resolveInLawFromSpouse(base, spouse, inLawRel, bloodFromSpouse);
+  return { title: `${info.title} 배우자` };
+}
+
+function resolveSadonKinship(cSpouse, target, blood) {
+  const { up, down } = blood;
+  const isMale = target.gender === 'M';
+
+  if (up === 1 && down === 0) {
+    return isMale ? { title: '사돈', alt: '바깥사돈' } : { title: '사부인', alt: '안사돈' };
+  }
+  if (up === 2 && down === 0) {
+    return isMale
+      ? { title: '사장', alt: '사장, 노사장' }
+      : { title: '노사부인', alt: '노사부인' };
+  }
+  if (up >= 3 && down === 0) {
+    return isMale ? { title: '노사장' } : { title: '노사부인' };
+  }
+  if (up === 1 && down === 1) {
+    if (isMale) {
+      return isMarried(target)
+        ? { title: '사돈' }
+        : { title: '사돈도령', alt: '사돈도령, 사돈총각' };
+    }
+    return isMarried(target) ? { title: '사돈' } : { title: '사돈처녀' };
+  }
+  return { title: isMale ? '사돈' : '사부인' };
 }
 
 /**
- * Compute a Map<personId, { title: string, chon: string }> for every person relative to rootId.
+ * Compute a Map<personId, { title: string, chon: string, alt?: string }> for every person relative to rootId.
  */
 export function computeKinshipMap(peopleList, rootId) {
   const result = new Map();
@@ -356,7 +513,7 @@ export function computeKinshipMap(peopleList, rootId) {
   const base = byId.get(rootId);
   if (!base) return result;
 
-  result.set(base.id, { title: '나', chon: '기준' });
+  result.set(base.id, { title: '나', chon: '기준', alt: '나 (기준인)' });
 
   // 1. Direct spouses of base (부부는 0촌)
   for (const sid of base.spouseIds) {
@@ -373,8 +530,10 @@ export function computeKinshipMap(peopleList, rootId) {
     const blood = findShortestBloodPath(base.id, p.id, byId, childrenByParent);
     if (blood) {
       bloodPaths.set(p.id, blood);
+      const resolved = resolveBloodKinship(base, p, blood);
       result.set(p.id, {
-        title: resolveBloodKinship(base, p, blood),
+        title: resolved.title,
+        alt: resolved.alt,
         chon: `${blood.up + blood.down}촌`,
       });
     }
@@ -388,8 +547,10 @@ export function computeKinshipMap(peopleList, rootId) {
       if (result.has(sid)) continue;
       const sp = byId.get(sid);
       if (sp) {
+        const resolved = resolveSpouseOfBlood(base, rel, blood, sp);
         result.set(sid, {
-          title: resolveSpouseOfBlood(base, rel, blood, sp),
+          title: resolved.title,
+          alt: resolved.alt,
           chon: `${blood.up + blood.down}촌`,
         });
       }
@@ -407,8 +568,10 @@ export function computeKinshipMap(peopleList, rootId) {
       const b = findShortestBloodPath(sp.id, p.id, byId, childrenByParent);
       if (b) {
         spBloodPaths.set(p.id, b);
+        const resolved = resolveInLawFromSpouse(base, sp, p, b);
         result.set(p.id, {
-          title: resolveInLawFromSpouse(base, sp, p, b),
+          title: resolved.title,
+          alt: resolved.alt,
           chon: `${b.up + b.down}촌`,
         });
       }
@@ -421,8 +584,10 @@ export function computeKinshipMap(peopleList, rootId) {
         if (result.has(sp2Id)) continue;
         const sp2 = byId.get(sp2Id);
         if (sp2) {
+          const resolved = resolveSpouseOfInLaw(base, sp, inLawRel, b, sp2);
           result.set(sp2Id, {
-            title: resolveSpouseOfInLaw(base, sp, inLawRel, b, sp2),
+            title: resolved.title,
+            alt: resolved.alt,
             chon: `${b.up + b.down}촌`,
           });
         }
@@ -430,15 +595,22 @@ export function computeKinshipMap(peopleList, rootId) {
     }
   }
 
-  // 5. Parents of child's spouse (사돈)
+  // 5. Child-in-law's family (사돈, 사부인, 사장, 노사장, 노사부인, 사돈도령, 사돈처녀)
   const myChildren = childrenByParent.get(base.id) || [];
   for (const child of myChildren) {
     for (const cSpouseId of child.spouseIds) {
       const cSpouse = byId.get(cSpouseId);
       if (!cSpouse) continue;
-      for (const sadonId of cSpouse.parentIds) {
-        if (!result.has(sadonId) && byId.has(sadonId)) {
-          result.set(sadonId, { title: '사돈', chon: '인척' });
+      for (const p of peopleList) {
+        if (result.has(p.id)) continue;
+        const b = findShortestBloodPath(cSpouse.id, p.id, byId, childrenByParent);
+        if (b && b.up >= 1 && b.down <= 1) {
+          const resolved = resolveSadonKinship(cSpouse, p, b);
+          result.set(p.id, {
+            title: resolved.title,
+            alt: resolved.alt,
+            chon: '사돈',
+          });
         }
       }
     }
@@ -457,8 +629,6 @@ export function buildUnknownPersonClue(peopleList, unknownId) {
 
   const hasName = (p) => Boolean(p && (p.name || '').trim());
 
-  // 1-hop direct checks (cleanest clues first)
-  // A. Known spouse
   for (const sid of target.spouseIds) {
     const sp = byId.get(sid);
     if (hasName(sp)) {
@@ -466,7 +636,6 @@ export function buildUnknownPersonClue(peopleList, unknownId) {
     }
   }
 
-  // B. Known parent(s)
   const knownParents = target.parentIds.map((pid) => byId.get(pid)).filter(hasName);
   if (knownParents.length > 0) {
     const parentLabel = knownParents.map((p) => p.name).join('·');
@@ -474,13 +643,11 @@ export function buildUnknownPersonClue(peopleList, unknownId) {
     return `${parentLabel}의 ${target.gender === 'M' ? '아들' : '딸'}${orderText}`;
   }
 
-  // C. Known child(ren)
   const knownKids = (childrenByParent.get(target.id) || []).filter(hasName);
   if (knownKids.length > 0) {
     return `${knownKids[0].name}의 ${target.gender === 'M' ? '아버지' : '어머니'}`;
   }
 
-  // D. Known sibling(s)
   if (target.parentIds.length > 0) {
     const parentSet = new Set(target.parentIds);
     const knownSib = peopleList.find(
@@ -491,7 +658,6 @@ export function buildUnknownPersonClue(peopleList, unknownId) {
     }
   }
 
-  // 2+ hops BFS to nearest known-name person
   const visited = new Set([target.id]);
   const queue = [{ id: target.id, dist: 0 }];
   while (queue.length > 0) {
