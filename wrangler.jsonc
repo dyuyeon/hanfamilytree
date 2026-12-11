@@ -1,0 +1,28 @@
+{
+  "name": "app",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hanfamilytree-db",
+      "database_id": "ec25e111-d0cc-4f6a-9904-a23b6c9934aa"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+worker/
+d1/
+supabase/
+server.mjs
+wrangler.jsonc
+*.md
+.git/
+.gitignore

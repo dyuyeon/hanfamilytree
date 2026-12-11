@@ -3,7 +3,7 @@ import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
 import { buildClanSubgraph, buildMainViewPeople, computeFamilyLayout, getClanLabel, hasNatalFamily } from './layout.js';
 import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js';
-import { backend } from './backend.js';
+import { backend, detectAndInitBackend } from './backend.js';
 import { isSupabaseConfigured } from './config.js';
 
 const HOME_ANCHOR_KEY = 'hanfamilytree_home_anchor_v1';
@@ -1216,7 +1216,50 @@ function openDemoLoginModal() {
   demoLoginModal.classList.remove('hidden');
 }
 
+function openCloudNicknameLoginModal() {
+  const modalTitle = demoLoginModal.querySelector('h3');
+  const modalDesc = demoLoginModal.querySelector('.modal-desc');
+  if (modalTitle) modalTitle.textContent = '💬 로그인 (Cloudflare D1 저장)';
+  if (modalDesc) {
+    modalDesc.textContent =
+      '이름(닉네임)을 입력하면 Cloudflare D1 비공개 DB에 고유 ID로 가계도가 안전하게 저장됩니다. (카카오 OAuth 키 연결 시 자동 전환)';
+  }
+  demoAccountList.innerHTML = `
+    <form id="cloud-nickname-form" class="modal-form" style="padding: 6px 4px;" autocomplete="off">
+      <div class="form-group">
+        <label for="input-cloud-nickname">이름 또는 닉네임</label>
+        <input type="text" id="input-cloud-nickname" placeholder="예: 한지영" required />
+      </div>
+      <button type="submit" class="btn btn-kakao" style="width: 100%;">시작하기</button>
+    </form>
+  `;
+  const form = document.getElementById('cloud-nickname-form');
+  const input = document.getElementById('input-cloud-nickname');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nick = input.value.trim();
+    if (!nick) return;
+    try {
+      demoLoginModal.classList.add('hidden');
+      currentUser = await backend.signInWithKakao(nick);
+      await onAuthReady();
+    } catch (err) {
+      showToast(err.message || '로그인 중 오류가 발생했습니다.');
+    }
+  });
+  demoLoginModal.classList.remove('hidden');
+  setTimeout(() => input.focus(), 50);
+}
+
 async function handleKakaoLoginClick() {
+  if (backend.mode === 'cloudflare') {
+    if (backend.kakaoEnabled) {
+      await backend.signInWithKakao();
+    } else {
+      openCloudNicknameLoginModal();
+    }
+    return;
+  }
   if (isSupabaseConfigured()) {
     try {
       await backend.signInWithKakao();
@@ -1241,7 +1284,7 @@ async function renderDashboard() {
 
   dashUserName.textContent = currentUser.nickname;
   dashUserInitial.textContent = currentUser.nickname.charAt(0) || '가';
-  btnSwitchDemoUser.classList.toggle('hidden', isSupabaseConfigured());
+  btnSwitchDemoUser.classList.toggle('hidden', backend.mode !== 'demo');
 
   const [myTrees, incoming, outgoing] = await Promise.all([
     backend.listMyTrees(),
@@ -1345,7 +1388,7 @@ async function renderDashboard() {
         </div>
         <div class="tree-card-meta">
           <span>👥 인물 ${peopleCount}명</span>
-          ${kind === 'main' ? `<span>🔐 멤버 ${memberCount}명</span>` : `<span>권한: ${getRoleLabel(membership.role)}</span>`}
+          ${kind === 'main' ? `<span>🔐 멤버 ${memberCount}명</span><span>🆔 ${escapeHtml(tree.id.slice(0, 8))}</span>` : `<span>권한: ${getRoleLabel(membership.role)}</span>`}
         </div>
         <div class="tree-card-actions">
           <button type="button" class="btn btn-primary btn-sm" data-open-entry style="flex: 1;">
@@ -1658,13 +1701,6 @@ btnSendClanRequest.addEventListener('click', async () => {
 // Bootstrap App
 // ============================================================
 async function bootstrap() {
-  const isLive = isSupabaseConfigured();
-  const pillLabel = isLive ? 'Supabase 연동' : '로컬 데모 모드';
-  landingModePill.textContent = pillLabel;
-  landingModePill.classList.toggle('live', isLive);
-  dashEnvPill.textContent = pillLabel;
-  dashEnvPill.classList.toggle('live', isLive);
-
   // Capture ?invite=CODE from URL if present
   const params = new URLSearchParams(window.location.search);
   const urlInvite = params.get('invite');
@@ -1682,7 +1718,24 @@ async function bootstrap() {
     window.history.replaceState({}, '', cleanUrl);
   }
 
-  currentUser = await backend.init();
+  const { user } = await detectAndInitBackend();
+  currentUser = user;
+
+  // Disable browser localStorage caching of tree data when backed by Cloudflare D1 or Supabase
+  const isCloudBacked = backend.mode === 'cloudflare' || backend.mode === 'supabase';
+  store.setLocalPersistence(!isCloudBacked);
+
+  const pillLabel =
+    backend.mode === 'cloudflare'
+      ? 'Cloudflare D1'
+      : backend.mode === 'supabase'
+        ? 'Supabase 연동'
+        : '로컬 데모 모드';
+  landingModePill.textContent = pillLabel;
+  landingModePill.classList.toggle('live', isCloudBacked);
+  dashEnvPill.textContent = pillLabel;
+  dashEnvPill.classList.toggle('live', isCloudBacked);
+
   await onAuthReady();
 }
 

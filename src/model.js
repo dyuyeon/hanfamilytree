@@ -22,6 +22,11 @@ export class FamilyTreeStore {
     this.people = new Map();
     this.nextIdNum = 1;
     this.listeners = new Set();
+    this.useLocalStorage = true;
+  }
+
+  setLocalPersistence(enabled) {
+    this.useLocalStorage = Boolean(enabled);
   }
 
   subscribe(fn) {
@@ -30,7 +35,9 @@ export class FamilyTreeStore {
   }
 
   notify() {
-    this.saveToStorage();
+    if (this.useLocalStorage) {
+      this.saveToStorage();
+    }
     for (const fn of this.listeners) {
       fn(this);
     }

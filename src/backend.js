@@ -842,4 +842,163 @@ class SupabaseBackend {
   }
 }
 
-export const backend = isSupabaseConfigured() ? new SupabaseBackend() : new LocalDemoBackend();
+// ============================================================
+// Cloudflare Workers + D1 Backend (Private DB by Unique Tree ID)
+// ============================================================
+class CloudflareApiBackend {
+  constructor() {
+    this.mode = 'cloudflare';
+    this.currentUser = null;
+    this.kakaoEnabled = false;
+  }
+
+  async apiFetch(path, options = {}) {
+    const res = await fetch(path, {
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `요청 실패 (${res.status})`);
+    }
+    return data;
+  }
+
+  async init() {
+    const data = await this.apiFetch('/api/auth/me', { method: 'GET' });
+    this.currentUser = data.user || null;
+    this.kakaoEnabled = Boolean(data.kakaoEnabled);
+    return this.currentUser;
+  }
+
+  getDemoAccounts() {
+    return [];
+  }
+
+  async signInWithKakao(nickname = '') {
+    if (this.kakaoEnabled) {
+      window.location.href = '/api/auth/kakao';
+      return null;
+    }
+    const data = await this.apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ nickname }),
+    });
+    this.currentUser = data.user;
+    return this.currentUser;
+  }
+
+  async signOut() {
+    await this.apiFetch('/api/auth/logout', { method: 'POST' });
+    this.currentUser = null;
+  }
+
+  async listMyTrees() {
+    const data = await this.apiFetch('/api/trees', { method: 'GET' });
+    return data.items || [];
+  }
+
+  async createTree({ title, description = '', useSample = false }) {
+    const tempStore = new FamilyTreeStore();
+    tempStore.setLocalPersistence(false);
+    if (useSample) tempStore.loadSampleData();
+    const people = tempStore.getAll();
+    return this.apiFetch('/api/trees', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        description,
+        people,
+        homePersonId: people[0]?.id || null,
+      }),
+    });
+  }
+
+  async getTree(treeId) {
+    return this.apiFetch(`/api/trees/${encodeURIComponent(treeId)}`, { method: 'GET' });
+  }
+
+  async saveTreePeople(treeId, people, homePersonId) {
+    await this.apiFetch(`/api/trees/${encodeURIComponent(treeId)}/people`, {
+      method: 'PUT',
+      body: JSON.stringify({ people, homePersonId }),
+    });
+  }
+
+  async deleteTree(treeId) {
+    await this.apiFetch(`/api/trees/${encodeURIComponent(treeId)}`, { method: 'DELETE' });
+  }
+
+  async createInvite(treeId, role = 'viewer') {
+    return this.apiFetch(`/api/trees/${encodeURIComponent(treeId)}/invites`, {
+      method: 'POST',
+      body: JSON.stringify({ role }),
+    });
+  }
+
+  async acceptInvite(rawCode) {
+    return this.apiFetch('/api/invites/accept', {
+      method: 'POST',
+      body: JSON.stringify({ code: rawCode }),
+    });
+  }
+
+  async requestClanAccess(treeId, focalPersonId, clanLabel) {
+    return this.apiFetch('/api/requests', {
+      method: 'POST',
+      body: JSON.stringify({ treeId, focalPersonId, clanLabel }),
+    });
+  }
+
+  async listIncomingRequests() {
+    const data = await this.apiFetch('/api/requests/incoming', { method: 'GET' });
+    return data.items || [];
+  }
+
+  async listOutgoingRequests() {
+    const data = await this.apiFetch('/api/requests/outgoing', { method: 'GET' });
+    return data.items || [];
+  }
+
+  async grantSelfClanAccess(treeId, focalPersonId) {
+    await this.apiFetch(`/api/trees/${encodeURIComponent(treeId)}/self-clan-access`, {
+      method: 'POST',
+      body: JSON.stringify({ focalPersonId }),
+    });
+  }
+
+  async resolveClanRequest(requestId, approve) {
+    return this.apiFetch(`/api/requests/${encodeURIComponent(requestId)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ approve }),
+    });
+  }
+}
+
+export let backend = isSupabaseConfigured() ? new SupabaseBackend() : new LocalDemoBackend();
+
+/**
+ * Auto-detect Cloudflare Workers + D1 API on the same origin.
+ * Falls back cleanly to Supabase or Local Demo mode when running on static hosting.
+ */
+export async function detectAndInitBackend() {
+  if (!isSupabaseConfigured()) {
+    try {
+      const res = await fetch('/api/health', { credentials: 'include' });
+      if (res.ok) {
+        const info = await res.json().catch(() => null);
+        if (info && info.backend === 'cloudflare-d1') {
+          backend = new CloudflareApiBackend();
+        }
+      }
+    } catch {
+      // Static hosting without /api/health -> keep LocalDemoBackend
+    }
+  }
+  const user = await backend.init();
+  return { backend, user };
+}
