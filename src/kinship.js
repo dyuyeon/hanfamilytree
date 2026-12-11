@@ -6,9 +6,17 @@
  */
 
 function compareBirthOrder(a, b) {
-  const oa = a.siblingOrder != null && Number.isFinite(a.siblingOrder) ? a.siblingOrder : Infinity;
-  const ob = b.siblingOrder != null && Number.isFinite(b.siblingOrder) ? b.siblingOrder : Infinity;
-  if (oa !== ob) return oa - ob;
+  const sharesParent =
+    Array.isArray(a.parentIds) &&
+    Array.isArray(b.parentIds) &&
+    a.parentIds.length > 0 &&
+    a.parentIds.some((pid) => b.parentIds.includes(pid));
+
+  if (sharesParent) {
+    const oa = a.siblingOrder != null && Number.isFinite(a.siblingOrder) ? a.siblingOrder : Infinity;
+    const ob = b.siblingOrder != null && Number.isFinite(b.siblingOrder) ? b.siblingOrder : Infinity;
+    if (oa !== ob) return oa - ob;
+  }
 
   const ya = parseInt(a.birthYear, 10);
   const yb = parseInt(b.birthYear, 10);
@@ -273,7 +281,18 @@ function resolveBloodKinship(base, target, blood) {
     return { title: isTargetMale ? '아저씨' : '고모아주머니' };
   }
 
-  if (up === 3 && down === 3) return { title: '육촌' };
+  // 6촌 (up=3, down=3): "육촌" 대신 형/누나/오빠/언니 (연하일 경우 동생)로 호칭
+  if (up === 3 && down === 3) {
+    const older = isOlderSibling(target, base);
+    const isBaseMale = base.gender === 'M';
+    if (older === false) {
+      return { title: isTargetMale ? '남동생' : '여동생' };
+    }
+    if (isBaseMale) {
+      return { title: isTargetMale ? '형' : '누나', alt: older === null ? (isTargetMale ? '형/남동생' : '누나/여동생') : undefined };
+    }
+    return { title: isTargetMale ? '오빠' : '언니', alt: older === null ? (isTargetMale ? '오빠/남동생' : '언니/여동생') : undefined };
+  }
 
   return { title: `${up + down}촌` };
 }
@@ -361,7 +380,7 @@ function resolveSpouseOfBlood(base, bloodRel, blood, spouse) {
     return { title: isSpouseMale ? '조카사위' : '조카며느리' };
   }
 
-  // Great-uncle/aunt spouse (up=3, down=1)
+  // Great-uncle / Great-aunt spouse (up=3, down=1)
   if (up === 3 && down === 1) {
     const gp = nodes[2];
     const isMaternal = nodes[1] && nodes[1].gender === 'F';
@@ -369,7 +388,18 @@ function resolveSpouseOfBlood(base, bloodRel, blood, spouse) {
     if (isMaternal && isGpFemale && bloodRel.gender === 'M') {
       return { title: '외숙모할머니' };
     }
-    return { title: bloodRel.gender === 'M' ? '종조모' : '대고모부' };
+    if (bloodRel.gender === 'M') {
+      const older = isOlderSibling(bloodRel, gp);
+      if (older === true) return { title: '큰할머니' };
+      if (older === false) return { title: '작은할머니' };
+      return { title: '작은할머니', alt: '큰할머니, 작은할머니' };
+    }
+    return { title: isGpFemale ? '이모할아버지' : '고모할아버지' };
+  }
+
+  // 6촌's spouse (up=3, down=3)
+  if (up === 3 && down === 3) {
+    return siblingSpouseTitle(base, bloodRel, spouse);
   }
 
   // Parent's cousin / 6촌's spouse (up=3,down=2 or up=4,down=3)
