@@ -10,8 +10,8 @@ export const LAYOUT = {
   SPOUSE_GAP: 46,       // Horizontal distance between spouses' edges
   SIBLING_GAP: 48,      // Horizontal distance between sibling subtrees
   TREE_GAP: 100,        // Horizontal distance between disconnected family trees
-  LEVEL_HEIGHT: 214,    // Vertical distance between generations (room for spouse home button)
-  SINGLE_STEM_OFFSET: 46, // Clearance below single-parent label
+  LEVEL_HEIGHT: 236,    // Vertical distance between generations (room for 2-line kinship + house button)
+  SINGLE_STEM_OFFSET: 66, // Clearance below 2-line label
 };
 
 const COMPOUND_SURNAMES = ['남궁', '제갈', '선우', '독고', '황보', '사공', '서문', '소봉', '어금', '장곡'];
@@ -441,7 +441,7 @@ export function computeFamilyLayout(peopleList, options = {}) {
         }
 
         const childTopY = (depth + 1) * LAYOUT.LEVEL_HEIGHT - LAYOUT.NODE_SIZE / 2;
-        const railY = y + LAYOUT.NODE_SIZE / 2 + 92;
+        const railY = y + LAYOUT.NODE_SIZE / 2 + 114;
 
         familyConnectors.push({
           stemX,
@@ -470,7 +470,7 @@ export function computeFamilyLayout(peopleList, options = {}) {
     minX = Math.min(minX, n.x - LAYOUT.NODE_SIZE / 2 - 20);
     maxX = Math.max(maxX, n.x + LAYOUT.NODE_SIZE / 2 + 20);
     minY = Math.min(minY, n.y - LAYOUT.NODE_SIZE / 2 - 20);
-    maxY = Math.max(maxY, n.y + LAYOUT.NODE_SIZE / 2 + (n.isSpouseNode ? 86 : 58));
+    maxY = Math.max(maxY, n.y + LAYOUT.NODE_SIZE / 2 + (n.isSpouseNode ? 98 : 68));
   }
 
   if (!Number.isFinite(minX)) {
