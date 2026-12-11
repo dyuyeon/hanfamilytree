@@ -1,8 +1,10 @@
 worker/
 d1/
 supabase/
+.agents/
 server.mjs
 wrangler.jsonc
+AGENTS.md
 *.md
 .git/
 .gitignore
