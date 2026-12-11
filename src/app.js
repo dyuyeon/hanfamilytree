@@ -3,7 +3,7 @@ import { exportPeopleToCsv, downloadCsvFile, parseCsvToPeople } from './csv.js';
 import { FamilyTreeRenderer } from './renderer.js';
 import { buildClanSubgraph, buildMainViewPeople, computeFamilyLayout, getClanLabel, hasNatalFamily } from './layout.js';
 import { computeKinshipMap, buildUnknownPersonClue } from './kinship.js?v=14';
-import { backend, detectAndInitBackend } from './backend.js';
+import { backend, detectAndInitBackend } from './backend.js?v=15';
 import { isSupabaseConfigured } from './config.js';
 
 const HOME_ANCHOR_KEY = 'hanfamilytree_home_anchor_v1';
@@ -37,6 +37,9 @@ const landingInviteNotice = document.getElementById('landing-invite-notice');
 const landingInviteCodeEl = document.getElementById('landing-invite-code');
 const btnLandingLoginTop = document.getElementById('btn-landing-login-top');
 const btnKakaoLogin = document.getElementById('btn-kakao-login');
+const btnLandingRegister = document.getElementById('btn-landing-register');
+const landingSavedAccountsBox = document.getElementById('landing-saved-accounts');
+const landingSavedList = document.getElementById('landing-saved-list');
 
 const dashEnvPill = document.getElementById('dash-env-pill');
 const dashUserInitial = document.getElementById('dash-user-initial');
@@ -64,6 +67,19 @@ const demoLoginModal = document.getElementById('demo-login-modal');
 const demoAccountList = document.getElementById('demo-account-list');
 const btnCloseDemoLogin = document.getElementById('btn-close-demo-login');
 const btnCancelDemoLogin = document.getElementById('btn-cancel-demo-login');
+const authSavedSection = document.getElementById('auth-saved-section');
+const authSavedList = document.getElementById('auth-saved-list');
+const authDemoSection = document.getElementById('auth-demo-section');
+const tabBtnAuthLogin = document.getElementById('tab-btn-auth-login');
+const tabBtnAuthRegister = document.getElementById('tab-btn-auth-register');
+const authErrorMsg = document.getElementById('auth-error-msg');
+const authLoginForm = document.getElementById('auth-login-form');
+const authLoginUsername = document.getElementById('auth-login-username');
+const authLoginPassword = document.getElementById('auth-login-password');
+const authRegisterForm = document.getElementById('auth-register-form');
+const authRegUsername = document.getElementById('auth-reg-username');
+const authRegPassword = document.getElementById('auth-reg-password');
+const authRegNickname = document.getElementById('auth-reg-nickname');
 
 const createTreeModal = document.getElementById('create-tree-modal');
 const createTreeForm = document.getElementById('create-tree-form');
@@ -1181,6 +1197,9 @@ function showScreen(screenName) {
   screenLanding.classList.toggle('hidden', screenName !== 'landing');
   screenDashboard.classList.toggle('hidden', screenName !== 'dashboard');
   appShellEl.classList.toggle('hidden', screenName !== 'studio');
+  if (screenName === 'landing') {
+    refreshLandingSavedAccounts();
+  }
 }
 
 function getRoleLabel(role) {
@@ -1189,10 +1208,102 @@ function getRoleLabel(role) {
   return '보기 전용';
 }
 
-function openDemoLoginModal() {
-  const accounts = backend.getDemoAccounts();
+function setAuthError(msg = '') {
+  if (!authErrorMsg) return;
+  authErrorMsg.textContent = msg;
+  authErrorMsg.classList.toggle('hidden', !msg);
+}
+
+function switchAuthTab(tabName) {
+  const isRegister = tabName === 'register';
+  tabBtnAuthLogin.classList.toggle('active', !isRegister);
+  tabBtnAuthLogin.setAttribute('aria-selected', String(!isRegister));
+  tabBtnAuthRegister.classList.toggle('active', isRegister);
+  tabBtnAuthRegister.setAttribute('aria-selected', String(isRegister));
+  authLoginForm.classList.toggle('hidden', isRegister);
+  authRegisterForm.classList.toggle('hidden', !isRegister);
+  setAuthError('');
+}
+
+function renderSavedAccountsInto(listEl, wrapperEl) {
+  if (!listEl || !wrapperEl) return;
+  const saved = typeof backend.getSavedAccounts === 'function' ? backend.getSavedAccounts() : [];
+  listEl.innerHTML = '';
+  wrapperEl.classList.toggle('hidden', saved.length === 0);
+  if (saved.length === 0) return;
+
+  for (const acc of saved) {
+    const row = document.createElement('div');
+    row.className = 'saved-account-row';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'saved-account-btn';
+    const initial = (acc.nickname || acc.username || '가').charAt(0);
+    btn.innerHTML = `
+      <div class="saved-account-info">
+        <span class="saved-account-avatar">${escapeHtml(initial)}</span>
+        <div class="saved-account-text">
+          <span class="saved-account-name">${escapeHtml(acc.nickname || acc.username)}</span>
+          <span class="saved-account-user">@${escapeHtml(acc.username || acc.userId)}</span>
+        </div>
+      </div>
+      <span class="saved-account-cta">바로 로그인</span>
+    `;
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        setAuthError('');
+        currentUser = await backend.quickLogin(acc.quickToken);
+        demoLoginModal.classList.add('hidden');
+        showToast(`${currentUser.nickname}님으로 바로 로그인했습니다!`);
+        await onAuthReady();
+      } catch (err) {
+        btn.disabled = false;
+        const msg = err.message || '바로 로그인에 실패했습니다. 비밀번호로 로그인해 주세요.';
+        setAuthError(msg);
+        showToast(msg);
+        refreshLandingSavedAccounts();
+        renderSavedAccountsInto(authSavedList, authSavedSection);
+      }
+    });
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'saved-account-remove';
+    removeBtn.title = '이 기기에서 저장된 계정 삭제';
+    removeBtn.setAttribute('aria-label', '저장된 계정 삭제');
+    removeBtn.textContent = '✕';
+    removeBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm(`"${acc.nickname || acc.username}" 계정을 이 기기의 바로 로그인 목록에서 삭제할까요?`)) return;
+      await backend.removeSavedAccount(acc.userId, acc.quickToken);
+      refreshLandingSavedAccounts();
+      renderSavedAccountsInto(authSavedList, authSavedSection);
+      showToast('이 기기에서 저장된 계정을 삭제했습니다.');
+    });
+
+    row.appendChild(btn);
+    row.appendChild(removeBtn);
+    listEl.appendChild(row);
+  }
+}
+
+function refreshLandingSavedAccounts() {
+  renderSavedAccountsInto(landingSavedList, landingSavedAccountsBox);
+}
+
+function openAuthModal(initialTab = 'login') {
+  renderSavedAccountsInto(authSavedList, authSavedSection);
+  switchAuthTab(initialTab);
+  authLoginPassword.value = '';
+  authRegPassword.value = '';
+
+  // Local demo quick-switcher (only in local demo mode)
+  const demoAccounts = backend.mode === 'demo' ? backend.getDemoAccounts() : [];
+  authDemoSection.classList.toggle('hidden', demoAccounts.length === 0);
   demoAccountList.innerHTML = '';
-  for (const acc of accounts) {
+  for (const acc of demoAccounts) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'modal-person-item';
@@ -1201,7 +1312,7 @@ function openDemoLoginModal() {
         <span class="user-avatar-dot">${escapeHtml(acc.nickname.charAt(0))}</span>
         <div class="modal-person-meta">
           <span class="modal-person-name">${escapeHtml(acc.nickname)}</span>
-          <span class="modal-person-sub">${escapeHtml(acc.badge || '카카오 데모 계정')}</span>
+          <span class="modal-person-sub">${escapeHtml(acc.badge || '데모 계정')} (@${escapeHtml(acc.username || acc.id)} / 비번: 1234)</span>
         </div>
       </div>
       <span class="modal-select-tag">로그인</span>
@@ -1213,62 +1324,24 @@ function openDemoLoginModal() {
     });
     demoAccountList.appendChild(btn);
   }
+
   demoLoginModal.classList.remove('hidden');
+  setTimeout(() => {
+    if (initialTab === 'register') authRegUsername.focus();
+    else authLoginUsername.focus();
+  }, 50);
 }
 
-function openCloudNicknameLoginModal() {
-  const modalTitle = demoLoginModal.querySelector('h3');
-  const modalDesc = demoLoginModal.querySelector('.modal-desc');
-  if (modalTitle) modalTitle.textContent = '💬 로그인 (Cloudflare D1 저장)';
-  if (modalDesc) {
-    modalDesc.textContent =
-      '이름(닉네임)을 입력하면 Cloudflare D1 비공개 DB에 고유 ID로 가계도가 안전하게 저장됩니다. (카카오 OAuth 키 연결 시 자동 전환)';
-  }
-  demoAccountList.innerHTML = `
-    <form id="cloud-nickname-form" class="modal-form" style="padding: 6px 4px;" autocomplete="off">
-      <div class="form-group">
-        <label for="input-cloud-nickname">이름 또는 닉네임</label>
-        <input type="text" id="input-cloud-nickname" placeholder="예: 한지영" required />
-      </div>
-      <button type="submit" class="btn btn-kakao" style="width: 100%;">시작하기</button>
-    </form>
-  `;
-  const form = document.getElementById('cloud-nickname-form');
-  const input = document.getElementById('input-cloud-nickname');
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const nick = input.value.trim();
-    if (!nick) return;
-    try {
-      demoLoginModal.classList.add('hidden');
-      currentUser = await backend.signInWithKakao(nick);
-      await onAuthReady();
-    } catch (err) {
-      showToast(err.message || '로그인 중 오류가 발생했습니다.');
-    }
-  });
-  demoLoginModal.classList.remove('hidden');
-  setTimeout(() => input.focus(), 50);
-}
-
-async function handleKakaoLoginClick() {
-  if (backend.mode === 'cloudflare') {
-    if (backend.kakaoEnabled) {
-      await backend.signInWithKakao();
-    } else {
-      openCloudNicknameLoginModal();
-    }
-    return;
-  }
+async function handleAuthOpenClick(initialTab = 'login') {
   if (isSupabaseConfigured()) {
     try {
       await backend.signInWithKakao();
     } catch (err) {
-      showToast(err.message || '카카오 로그인 중 오류가 발생했습니다.');
+      showToast(err.message || '로그인 중 오류가 발생했습니다.');
     }
-  } else {
-    openDemoLoginModal();
+    return;
   }
+  openAuthModal(initialTab);
 }
 
 async function renderDashboard() {
@@ -1558,18 +1631,65 @@ async function onAuthReady() {
 }
 
 // --- Platform UI Event Listeners ---
-btnKakaoLogin.addEventListener('click', handleKakaoLoginClick);
-btnLandingLoginTop.addEventListener('click', handleKakaoLoginClick);
+btnKakaoLogin.addEventListener('click', () => handleAuthOpenClick('login'));
+btnLandingLoginTop.addEventListener('click', () => handleAuthOpenClick('login'));
+if (btnLandingRegister) {
+  btnLandingRegister.addEventListener('click', () => handleAuthOpenClick('register'));
+}
 btnCloseDemoLogin.addEventListener('click', () => demoLoginModal.classList.add('hidden'));
 btnCancelDemoLogin.addEventListener('click', () => demoLoginModal.classList.add('hidden'));
-btnSwitchDemoUser.addEventListener('click', openDemoLoginModal);
+btnSwitchDemoUser.addEventListener('click', () => openAuthModal('login'));
+
+tabBtnAuthLogin.addEventListener('click', () => {
+  switchAuthTab('login');
+  authLoginUsername.focus();
+});
+tabBtnAuthRegister.addEventListener('click', () => {
+  switchAuthTab('register');
+  authRegUsername.focus();
+});
+
+authLoginForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = authLoginUsername.value.trim();
+  const password = authLoginPassword.value;
+  if (!username || !password) return;
+  try {
+    setAuthError('');
+    currentUser = await backend.loginWithPassword({ username, password });
+    demoLoginModal.classList.add('hidden');
+    authLoginPassword.value = '';
+    showToast(`${currentUser.nickname}님, 환영합니다!`);
+    await onAuthReady();
+  } catch (err) {
+    setAuthError(err.message || '로그인에 실패했습니다.');
+  }
+});
+
+authRegisterForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = authRegUsername.value.trim();
+  const password = authRegPassword.value;
+  const nickname = authRegNickname.value.trim();
+  if (!username || !password) return;
+  try {
+    setAuthError('');
+    currentUser = await backend.registerWithPassword({ username, password, nickname });
+    demoLoginModal.classList.add('hidden');
+    authRegPassword.value = '';
+    showToast(`${currentUser.nickname}님, 회원가입이 완료되었습니다!`);
+    await onAuthReady();
+  } catch (err) {
+    setAuthError(err.message || '회원가입에 실패했습니다.');
+  }
+});
 
 btnLogout.addEventListener('click', async () => {
   await backend.signOut();
   currentUser = null;
   currentTreeId = null;
   showScreen('landing');
-  showToast('로그아웃되었습니다.');
+  showToast('로그아웃되었습니다. 이 기기에 저장된 계정으로 비밀번호 없이 다시 로그인할 수 있습니다.');
 });
 
 btnBackDashboard.addEventListener('click', async () => {

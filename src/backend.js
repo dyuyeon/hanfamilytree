@@ -11,12 +11,74 @@ import { FamilyTreeStore } from './model.js';
 
 const DEMO_DB_KEY = 'hanfamilytree_platform_db_v1';
 const DEMO_SESSION_KEY = 'hanfamilytree_demo_user_v1';
+const SAVED_ACCOUNTS_KEY = 'hanfamilytree_saved_accounts_v1';
+const EXPLICIT_LOGOUT_KEY = 'hanfamilytree_explicit_logout_v1';
 
 const DEMO_USERS = [
-  { id: 'demo-admin', nickname: '한지영 (관리자)', avatarUrl: '', badge: '내 계정 · 관리자' },
-  { id: 'demo-kim', nickname: '김철수 (가족)', avatarUrl: '', badge: '초대 테스트용' },
-  { id: 'demo-lee', nickname: '이영희 (가족)', avatarUrl: '', badge: '초대 테스트용' },
+  { id: 'demo-admin', username: 'admin', password: '1234', nickname: '한지영 (관리자)', avatarUrl: '', badge: '내 계정 · 관리자' },
+  { id: 'demo-kim', username: 'kim', password: '1234', nickname: '김철수 (가족)', avatarUrl: '', badge: '초대 테스트용' },
+  { id: 'demo-lee', username: 'lee', password: '1234', nickname: '이영희 (가족)', avatarUrl: '', badge: '초대 테스트용' },
 ];
+
+function readAllSavedAccounts() {
+  try {
+    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeAllSavedAccounts(list) {
+  try {
+    localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getSavedAccountsForMode(mode) {
+  return readAllSavedAccounts()
+    .filter((a) => a && a.mode === mode && a.userId && a.quickToken)
+    .sort((a, b) => String(b.lastUsedAt || '').localeCompare(String(a.lastUsedAt || '')));
+}
+
+function upsertSavedAccount({ mode, userId, username, nickname, quickToken }) {
+  if (!userId || !quickToken) return;
+  const all = readAllSavedAccounts().filter((a) => !(a.mode === mode && a.userId === userId));
+  all.unshift({
+    mode,
+    userId,
+    username: username || '',
+    nickname: nickname || username || '사용자',
+    quickToken,
+    lastUsedAt: new Date().toISOString(),
+  });
+  writeAllSavedAccounts(all.slice(0, 12));
+}
+
+function removeSavedAccountLocal(mode, userId) {
+  const all = readAllSavedAccounts().filter((a) => !(a.mode === mode && a.userId === userId));
+  writeAllSavedAccounts(all);
+}
+
+function setExplicitLogoutFlag(val) {
+  try {
+    if (val) localStorage.setItem(EXPLICIT_LOGOUT_KEY, '1');
+    else localStorage.removeItem(EXPLICIT_LOGOUT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function isExplicitlyLoggedOut() {
+  try {
+    return localStorage.getItem(EXPLICIT_LOGOUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function randomCode(len = 6) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -114,11 +176,21 @@ class LocalDemoBackend {
   }
 
   async init() {
-    this.loadDb();
+    const db = this.loadDb();
+    // Ensure seeded demo accounts have username/password fields even on older localStorage DBs
+    for (const seed of DEMO_USERS) {
+      const existing = db.profiles.find((p) => p.id === seed.id);
+      if (existing) {
+        if (!existing.username) existing.username = seed.username;
+        if (!existing.password) existing.password = seed.password;
+      }
+    }
+    this.saveDb(db);
+
     try {
       const savedId = localStorage.getItem(DEMO_SESSION_KEY);
       if (savedId) {
-        this.currentUser = DEMO_USERS.find((u) => u.id === savedId) || null;
+        this.currentUser = db.profiles.find((u) => u.id === savedId) || null;
       }
     } catch {
       this.currentUser = null;
@@ -127,22 +199,134 @@ class LocalDemoBackend {
   }
 
   getDemoAccounts() {
-    return DEMO_USERS;
+    return this.loadDb().profiles.filter((p) => p.badge);
   }
 
-  async signInWithKakao(demoUserId = 'demo-admin') {
-    const user = DEMO_USERS.find((u) => u.id === demoUserId) || DEMO_USERS[0];
+  getSavedAccounts() {
+    return getSavedAccountsForMode('demo');
+  }
+
+  async registerWithPassword({ username, password, nickname }) {
+    const cleanUser = String(username || '').trim().toLowerCase();
+    const pass = String(password || '');
+    const nick = String(nickname || '').trim() || cleanUser;
+    if (!/^[a-z0-9._-]{3,24}$/.test(cleanUser)) {
+      throw new Error('아이디는 영문 소문자·숫자·._- 조합 3~24자로 입력해 주세요.');
+    }
+    if (pass.length < 4) {
+      throw new Error('비밀번호는 4자 이상 입력해 주세요.');
+    }
+    const db = this.loadDb();
+    if (db.profiles.some((p) => (p.username || '').toLowerCase() === cleanUser)) {
+      throw new Error('이미 사용 중인 아이디입니다.');
+    }
+    const user = {
+      id: randomUuid(),
+      username: cleanUser,
+      password: pass,
+      nickname: nick,
+      avatarUrl: '',
+    };
+    db.profiles.push(user);
+    this.saveDb(db);
+
     this.currentUser = user;
+    setExplicitLogoutFlag(false);
     try {
       localStorage.setItem(DEMO_SESSION_KEY, user.id);
     } catch {
       // ignore
     }
+    upsertSavedAccount({
+      mode: 'demo',
+      userId: user.id,
+      username: user.username,
+      nickname: user.nickname,
+      quickToken: `demo-token-${user.id}`,
+    });
+    return user;
+  }
+
+  async loginWithPassword({ username, password }) {
+    const cleanUser = String(username || '').trim().toLowerCase();
+    const pass = String(password || '');
+    const db = this.loadDb();
+    const user = db.profiles.find(
+      (p) => (p.username || '').toLowerCase() === cleanUser && p.password === pass
+    );
+    if (!user) {
+      throw new Error('아이디 또는 비밀번호가 올바르지 않습니다.');
+    }
+    this.currentUser = user;
+    setExplicitLogoutFlag(false);
+    try {
+      localStorage.setItem(DEMO_SESSION_KEY, user.id);
+    } catch {
+      // ignore
+    }
+    upsertSavedAccount({
+      mode: 'demo',
+      userId: user.id,
+      username: user.username,
+      nickname: user.nickname,
+      quickToken: `demo-token-${user.id}`,
+    });
+    return user;
+  }
+
+  async quickLogin(quickToken) {
+    const saved = getSavedAccountsForMode('demo').find((a) => a.quickToken === quickToken);
+    if (!saved) throw new Error('저장된 계정 정보를 찾을 수 없습니다.');
+    const db = this.loadDb();
+    const user = db.profiles.find((p) => p.id === saved.userId);
+    if (!user) {
+      removeSavedAccountLocal('demo', saved.userId);
+      throw new Error('만료된 계정입니다. 다시 로그인해 주세요.');
+    }
+    this.currentUser = user;
+    setExplicitLogoutFlag(false);
+    try {
+      localStorage.setItem(DEMO_SESSION_KEY, user.id);
+    } catch {
+      // ignore
+    }
+    upsertSavedAccount({
+      mode: 'demo',
+      userId: user.id,
+      username: user.username,
+      nickname: user.nickname,
+      quickToken: saved.quickToken,
+    });
+    return user;
+  }
+
+  async removeSavedAccount(userId) {
+    removeSavedAccountLocal('demo', userId);
+  }
+
+  async signInWithKakao(demoUserId = 'demo-admin') {
+    const db = this.loadDb();
+    const user = db.profiles.find((u) => u.id === demoUserId) || db.profiles[0];
+    this.currentUser = user;
+    setExplicitLogoutFlag(false);
+    try {
+      localStorage.setItem(DEMO_SESSION_KEY, user.id);
+    } catch {
+      // ignore
+    }
+    upsertSavedAccount({
+      mode: 'demo',
+      userId: user.id,
+      username: user.username || user.id,
+      nickname: user.nickname,
+      quickToken: `demo-token-${user.id}`,
+    });
     return user;
   }
 
   async signOut() {
     this.currentUser = null;
+    setExplicitLogoutFlag(true);
     try {
       localStorage.removeItem(DEMO_SESSION_KEY);
     } catch {
@@ -452,6 +636,10 @@ class SupabaseBackend {
   }
 
   getDemoAccounts() {
+    return [];
+  }
+
+  getSavedAccounts() {
     return [];
   }
 
@@ -872,6 +1060,19 @@ class CloudflareApiBackend {
     const data = await this.apiFetch('/api/auth/me', { method: 'GET' });
     this.currentUser = data.user || null;
     this.kakaoEnabled = Boolean(data.kakaoEnabled);
+
+    // If cookie was purged by browser (e.g. mobile Safari) and user never explicitly logged out,
+    // silently restore login using the most recent saved device token so this device stays logged in!
+    if (!this.currentUser && !isExplicitlyLoggedOut()) {
+      const saved = this.getSavedAccounts();
+      if (saved.length > 0) {
+        try {
+          await this.quickLogin(saved[0].quickToken);
+        } catch {
+          // ignore if token was revoked
+        }
+      }
+    }
     return this.currentUser;
   }
 
@@ -879,22 +1080,99 @@ class CloudflareApiBackend {
     return [];
   }
 
-  async signInWithKakao(nickname = '') {
+  getSavedAccounts() {
+    return getSavedAccountsForMode('cloudflare');
+  }
+
+  async registerWithPassword({ username, password, nickname }) {
+    const data = await this.apiFetch('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, nickname }),
+    });
+    this.currentUser = data.user;
+    setExplicitLogoutFlag(false);
+    if (data.user && data.quickToken) {
+      upsertSavedAccount({
+        mode: 'cloudflare',
+        userId: data.user.id,
+        username: data.user.username,
+        nickname: data.user.nickname,
+        quickToken: data.quickToken,
+      });
+    }
+    return this.currentUser;
+  }
+
+  async loginWithPassword({ username, password }) {
+    const data = await this.apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    this.currentUser = data.user;
+    setExplicitLogoutFlag(false);
+    if (data.user && data.quickToken) {
+      upsertSavedAccount({
+        mode: 'cloudflare',
+        userId: data.user.id,
+        username: data.user.username,
+        nickname: data.user.nickname,
+        quickToken: data.quickToken,
+      });
+    }
+    return this.currentUser;
+  }
+
+  async quickLogin(quickToken) {
+    try {
+      const data = await this.apiFetch('/api/auth/quick-login', {
+        method: 'POST',
+        body: JSON.stringify({ quickToken }),
+      });
+      this.currentUser = data.user;
+      setExplicitLogoutFlag(false);
+      if (data.user) {
+        upsertSavedAccount({
+          mode: 'cloudflare',
+          userId: data.user.id,
+          username: data.user.username,
+          nickname: data.user.nickname,
+          quickToken,
+        });
+      }
+      return this.currentUser;
+    } catch (err) {
+      // Remove stale token if server rejected it
+      const match = this.getSavedAccounts().find((a) => a.quickToken === quickToken);
+      if (match && /만료|삭제/.test(err.message || '')) {
+        removeSavedAccountLocal('cloudflare', match.userId);
+      }
+      throw err;
+    }
+  }
+
+  async removeSavedAccount(userId, quickToken) {
+    removeSavedAccountLocal('cloudflare', userId);
+    if (quickToken) {
+      await this.apiFetch('/api/auth/revoke-device', {
+        method: 'POST',
+        body: JSON.stringify({ quickToken }),
+      }).catch(() => {});
+    }
+  }
+
+  async signInWithKakao() {
     if (this.kakaoEnabled) {
+      setExplicitLogoutFlag(false);
       window.location.href = '/api/auth/kakao';
       return null;
     }
-    const data = await this.apiFetch('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ nickname }),
-    });
-    this.currentUser = data.user;
-    return this.currentUser;
+    throw new Error('카카오 로그인이 설정되지 않았습니다. 아이디·비밀번호로 로그인해 주세요.');
   }
 
   async signOut() {
     await this.apiFetch('/api/auth/logout', { method: 'POST' });
     this.currentUser = null;
+    setExplicitLogoutFlag(true);
   }
 
   async listMyTrees() {

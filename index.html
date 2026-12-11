@@ -11,7 +11,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <title>가족 관계도 스튜디오 | Family Tree</title>
-  <link rel="stylesheet" href="styles.css?v=12" />
+  <link rel="stylesheet" href="styles.css?v=15" />
 </head>
 <body>
   <!-- =========================================================
@@ -34,8 +34,8 @@
         <button id="btn-install-pwa" class="btn btn-secondary btn-sm hidden" type="button">
           📲 앱 설치
         </button>
-        <button id="btn-landing-login-top" class="btn btn-kakao btn-sm" type="button">
-          💬 카카오 로그인
+        <button id="btn-landing-login-top" class="btn btn-primary btn-sm" type="button">
+          로그인 / 회원가입
         </button>
       </div>
     </header>
@@ -45,18 +45,28 @@
         <div class="hero-badge">초대 기반 가족 공유 가계도</div>
         <h2 class="hero-title">우리 가족의 이야기를 한눈에,<br />함께 만들고 안전하게 공유하세요</h2>
         <p class="hero-desc">
-          카카오톡으로 간편하게 로그인하고, 초대받은 가계도만 안전하게 열람·편집할 수 있습니다.<br />
+          아이디와 비밀번호로 간편하게 가입하고, 한 번 로그인한 기기에서는 자동 유지·비밀번호 없는 바로 로그인을 지원합니다.<br />
           기준인을 선택하면 친가·외가·처가·시가 호칭까지 자동으로 계산해 드립니다.
         </p>
 
         <div id="landing-invite-notice" class="invite-notice hidden">
-          💌 초대 코드 <strong id="landing-invite-code"></strong> 로 초대되었습니다. 카카오 로그인 후 바로 가계도에 참여합니다!
+          💌 초대 코드 <strong id="landing-invite-code"></strong> 로 초대되었습니다. 로그인 후 바로 가계도에 참여합니다!
+        </div>
+
+        <div id="landing-saved-accounts" class="saved-accounts-box hidden">
+          <div class="saved-accounts-header">
+            <span>⚡ 이 기기에서 로그인했던 계정</span>
+            <small>비밀번호 없이 클릭 한 번으로 바로 로그인</small>
+          </div>
+          <div id="landing-saved-list" class="saved-accounts-list"></div>
         </div>
 
         <div class="hero-cta-row">
-          <button id="btn-kakao-login" class="btn btn-kakao btn-lg" type="button">
-            <span class="kakao-bubble" aria-hidden="true">💬</span>
-            카카오로 시작하기
+          <button id="btn-kakao-login" class="btn btn-primary btn-lg" type="button">
+            🔐 아이디로 로그인
+          </button>
+          <button id="btn-landing-register" class="btn btn-secondary btn-lg" type="button">
+            ✨ 회원가입
           </button>
         </div>
       </section>
@@ -522,17 +532,70 @@
     </div>
   </div>
 
-  <!-- Demo Kakao Account Picker Modal (when Supabase keys are not yet configured) -->
-  <div id="demo-login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-dialog">
+  <!-- Account Login / Register / Quick-Login Modal -->
+  <div id="demo-login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-dialog auth-modal-dialog">
       <div class="modal-header">
         <div>
-          <h3>💬 카카오 로그인 (데모 모드)</h3>
-          <p class="modal-desc">Supabase 키 설정 전 테스트용 계정을 선택해 로그인할 수 있습니다. 관리자와 초대받은 가족 계정을 전환해 보세요.</p>
+          <h3 id="auth-modal-title">🔐 로그인 / 회원가입</h3>
+          <p id="auth-modal-desc" class="modal-desc">한 번 로그인한 기기에서는 자동 유지되며, 로그아웃 후에도 비밀번호 없이 다시 로그인할 수 있습니다.</p>
         </div>
         <button type="button" id="btn-close-demo-login" class="icon-btn" aria-label="닫기">✕</button>
       </div>
-      <div id="demo-account-list" class="modal-list"></div>
+
+      <div class="auth-modal-body">
+        <!-- Previously Logged-in Accounts on This Device -->
+        <div id="auth-saved-section" class="auth-saved-section hidden">
+          <div class="auth-section-label">⚡ 이 기기에서 로그인했던 계정 (비밀번호 없이 바로 로그인)</div>
+          <div id="auth-saved-list" class="saved-accounts-list"></div>
+        </div>
+
+        <!-- Login / Register Tabs -->
+        <div class="auth-tabs" role="tablist">
+          <button type="button" id="tab-btn-auth-login" class="auth-tab-btn active" role="tab" aria-selected="true">로그인</button>
+          <button type="button" id="tab-btn-auth-register" class="auth-tab-btn" role="tab" aria-selected="false">회원가입</button>
+        </div>
+
+        <div id="auth-error-msg" class="auth-error-msg hidden" role="alert"></div>
+
+        <!-- Login Form -->
+        <form id="auth-login-form" class="modal-form auth-form" autocomplete="on">
+          <div class="form-group">
+            <label for="auth-login-username">아이디</label>
+            <input type="text" id="auth-login-username" name="username" placeholder="아이디 입력" autocomplete="username" required />
+          </div>
+          <div class="form-group">
+            <label for="auth-login-password">비밀번호</label>
+            <input type="password" id="auth-login-password" name="password" placeholder="비밀번호 입력" autocomplete="current-password" required />
+          </div>
+          <p class="auth-keep-note">✓ 이 기기에서 로그인 상태가 계속 유지됩니다.</p>
+          <button type="submit" id="btn-submit-login" class="btn btn-primary" style="width: 100%;">로그인</button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="auth-register-form" class="modal-form auth-form hidden" autocomplete="on">
+          <div class="form-group">
+            <label for="auth-reg-username">아이디</label>
+            <input type="text" id="auth-reg-username" name="username" placeholder="영문 소문자·숫자 3~24자 (예: hanjy)" autocomplete="username" required />
+          </div>
+          <div class="form-group">
+            <label for="auth-reg-password">비밀번호</label>
+            <input type="password" id="auth-reg-password" name="password" placeholder="4자 이상 입력" autocomplete="new-password" required />
+          </div>
+          <div class="form-group">
+            <label for="auth-reg-nickname">이름 / 닉네임</label>
+            <input type="text" id="auth-reg-nickname" name="nickname" placeholder="예: 한지영 (가족들에게 표시될 이름)" required />
+          </div>
+          <button type="submit" id="btn-submit-register" class="btn btn-primary" style="width: 100%;">회원가입하고 시작하기</button>
+        </form>
+
+        <!-- Local Demo Quick Accounts (only visible in local demo mode) -->
+        <div id="auth-demo-section" class="auth-demo-section hidden">
+          <div class="auth-section-label">🧪 로컬 데모 빠른 계정 전환</div>
+          <div id="demo-account-list" class="modal-list" style="padding: 0;"></div>
+        </div>
+      </div>
+
       <div class="modal-footer">
         <button type="button" id="btn-cancel-demo-login" class="btn btn-secondary">취소</button>
       </div>
@@ -653,6 +716,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="src/app.js?v=14"></script>
+  <script type="module" src="src/app.js?v=15"></script>
 </body>
 </html>

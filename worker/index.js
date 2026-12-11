@@ -8,7 +8,42 @@
  */
 
 const SESSION_COOKIE = 'hft_session';
-const SESSION_DAYS = 30;
+const SESSION_DAYS = 365;
+
+function toHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function hashPassword(password, saltHex) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(saltHex), iterations: 100000, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+  return toHex(new Uint8Array(bits));
+}
+
+async function createDeviceTokenForUser(env, userId) {
+  const token = secureRandomToken(24);
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO device_tokens (token, user_id, created_at, last_used_at) VALUES (?, ?, ?, ?)'
+  )
+    .bind(token, userId, now, now)
+    .run();
+  return token;
+}
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -83,7 +118,7 @@ async function getSessionUser(request, env) {
   if (!token) return null;
 
   const row = await env.DB.prepare(
-    `SELECT u.id, u.nickname, u.avatar_url, s.expires_at
+    `SELECT u.id, u.username, u.nickname, u.avatar_url, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ?`
@@ -99,6 +134,7 @@ async function getSessionUser(request, env) {
 
   return {
     id: row.id,
+    username: row.username || '',
     nickname: row.nickname,
     avatarUrl: row.avatar_url || '',
     sessionToken: token,
@@ -152,46 +188,143 @@ async function handleApi(request, env, url) {
     return json({ ok: true, backend: 'cloudflare-d1', kakaoEnabled });
   }
 
-  // Auth: current user
+  // Auth: current user (auto-renews 365-day sliding session so this device stays logged in)
   if (method === 'GET' && path === '/api/auth/me') {
     const user = await getSessionUser(request, env);
-    return json({
-      user: user ? { id: user.id, nickname: user.nickname, avatarUrl: user.avatarUrl } : null,
-      kakaoEnabled,
-    });
+    if (user) {
+      const nextExpires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+      await env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token = ?')
+        .bind(nextExpires, user.sessionToken)
+        .run();
+      return json(
+        {
+          user: { id: user.id, username: user.username, nickname: user.nickname, avatarUrl: user.avatarUrl },
+          kakaoEnabled,
+        },
+        200,
+        { 'Set-Cookie': makeSessionCookie(user.sessionToken, request, false) }
+      );
+    }
+    return json({ user: null, kakaoEnabled });
   }
 
-  // Auth: nickname / quick login (stored in D1 with HttpOnly session cookie)
+  // Auth: ID + Password Sign Up
+  if (method === 'POST' && path === '/api/auth/register') {
+    const body = await request.json().catch(() => ({}));
+    const username = String(body.username || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const nickname = String(body.nickname || '').trim() || username;
+
+    if (!/^[a-z0-9._-]{3,24}$/.test(username)) {
+      return errorJson('아이디는 영문 소문자·숫자·._- 조합 3~24자로 입력해 주세요.', 400);
+    }
+    if (password.length < 4) {
+      return errorJson('비밀번호는 4자 이상 입력해 주세요.', 400);
+    }
+
+    const exists = await env.DB.prepare('SELECT id FROM users WHERE username = ?')
+      .bind(username)
+      .first();
+    if (exists) return errorJson('이미 사용 중인 아이디입니다.', 409);
+
+    const id = crypto.randomUUID();
+    const salt = secureRandomToken(16);
+    const passHash = await hashPassword(password, salt);
+    const now = new Date().toISOString();
+
+    await env.DB.prepare(
+      'INSERT INTO users (id, username, password_hash, password_salt, nickname, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+      .bind(id, username, passHash, salt, nickname, '', now)
+      .run();
+
+    const cookie = await createSessionForUser(env, id, request);
+    const quickToken = await createDeviceTokenForUser(env, id);
+    console.log(JSON.stringify({ event: 'auth_register', userId: id }));
+    return json(
+      { user: { id, username, nickname, avatarUrl: '' }, quickToken },
+      201,
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  // Auth: ID + Password Login
   if (method === 'POST' && path === '/api/auth/login') {
     const body = await request.json().catch(() => ({}));
-    const nickname = String(body.nickname || '').trim();
-    if (!nickname) return errorJson('이름(닉네임)을 입력해 주세요.', 400);
+    const username = String(body.username || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    if (!username || !password) {
+      return errorJson('아이디와 비밀번호를 모두 입력해 주세요.', 400);
+    }
 
-    // Reuse existing user by exact nickname if requested, or create a new user with unique UUID
-    let user = await env.DB.prepare(
-      'SELECT id, nickname, avatar_url FROM users WHERE kakao_id IS NULL AND nickname = ? LIMIT 1'
+    const user = await env.DB.prepare(
+      'SELECT id, username, nickname, avatar_url, password_hash, password_salt FROM users WHERE username = ?'
     )
-      .bind(nickname)
+      .bind(username)
       .first();
 
-    if (!user) {
-      const id = crypto.randomUUID();
-      const now = new Date().toISOString();
-      await env.DB.prepare(
-        'INSERT INTO users (id, nickname, avatar_url, created_at) VALUES (?, ?, ?, ?)'
-      )
-        .bind(id, nickname, '', now)
-        .run();
-      user = { id, nickname, avatar_url: '' };
+    if (!user || !user.password_hash || !user.password_salt) {
+      return errorJson('아이디 또는 비밀번호가 올바르지 않습니다.', 401);
+    }
+
+    const computed = await hashPassword(password, user.password_salt);
+    if (!constantTimeEqual(computed, user.password_hash)) {
+      return errorJson('아이디 또는 비밀번호가 올바르지 않습니다.', 401);
     }
 
     const cookie = await createSessionForUser(env, user.id, request);
-    console.log(JSON.stringify({ event: 'auth_login', userId: user.id, mode: 'nickname' }));
+    const quickToken = await createDeviceTokenForUser(env, user.id);
+    console.log(JSON.stringify({ event: 'auth_login', userId: user.id, mode: 'password' }));
     return json(
-      { user: { id: user.id, nickname: user.nickname, avatarUrl: user.avatar_url || '' } },
+      {
+        user: { id: user.id, username: user.username, nickname: user.nickname, avatarUrl: user.avatar_url || '' },
+        quickToken,
+      },
       200,
       { 'Set-Cookie': cookie }
     );
+  }
+
+  // Auth: 1-Click Passwordless Re-Login for previously logged-in account on this device
+  if (method === 'POST' && path === '/api/auth/quick-login') {
+    const body = await request.json().catch(() => ({}));
+    const quickToken = String(body.quickToken || '').trim();
+    if (!quickToken) return errorJson('저장된 로그인 정보가 없습니다.', 400);
+
+    const row = await env.DB.prepare(
+      `SELECT u.id, u.username, u.nickname, u.avatar_url
+       FROM device_tokens dt
+       JOIN users u ON u.id = dt.user_id
+       WHERE dt.token = ?`
+    )
+      .bind(quickToken)
+      .first();
+
+    if (!row) return errorJson('만료되었거나 삭제된 기기 계정입니다. 비밀번호로 다시 로그인해 주세요.', 401);
+
+    await env.DB.prepare('UPDATE device_tokens SET last_used_at = ? WHERE token = ?')
+      .bind(new Date().toISOString(), quickToken)
+      .run();
+
+    const cookie = await createSessionForUser(env, row.id, request);
+    console.log(JSON.stringify({ event: 'auth_login', userId: row.id, mode: 'quick_device' }));
+    return json(
+      {
+        user: { id: row.id, username: row.username || '', nickname: row.nickname, avatarUrl: row.avatar_url || '' },
+      },
+      200,
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  // Auth: revoke saved device token
+  if (method === 'POST' && path === '/api/auth/revoke-device') {
+    const body = await request.json().catch(() => ({}));
+    const quickToken = String(body.quickToken || '').trim();
+    if (quickToken) {
+      await env.DB.prepare('DELETE FROM device_tokens WHERE token = ?').bind(quickToken).run();
+    }
+    return json({ ok: true });
   }
 
   // Auth: Real Kakao OAuth2 redirect
