@@ -346,7 +346,7 @@ function resolveSpouseOfInLaw(base, spouse, inLawRel, bloodFromSpouse, target) {
 }
 
 /**
- * Compute a Map<personId, kinshipLabel> for every person relative to rootId.
+ * Compute a Map<personId, { title: string, chon: string }> for every person relative to rootId.
  */
 export function computeKinshipMap(peopleList, rootId) {
   const result = new Map();
@@ -356,13 +356,13 @@ export function computeKinshipMap(peopleList, rootId) {
   const base = byId.get(rootId);
   if (!base) return result;
 
-  result.set(base.id, '나');
+  result.set(base.id, { title: '나', chon: '기준' });
 
-  // 1. Direct spouses of base
+  // 1. Direct spouses of base (부부는 0촌)
   for (const sid of base.spouseIds) {
     const sp = byId.get(sid);
     if (sp) {
-      result.set(sp.id, sp.gender === 'M' ? '남편' : '아내');
+      result.set(sp.id, { title: sp.gender === 'M' ? '남편' : '아내', chon: '0촌' });
     }
   }
 
@@ -373,7 +373,10 @@ export function computeKinshipMap(peopleList, rootId) {
     const blood = findShortestBloodPath(base.id, p.id, byId, childrenByParent);
     if (blood) {
       bloodPaths.set(p.id, blood);
-      result.set(p.id, resolveBloodKinship(base, p, blood));
+      result.set(p.id, {
+        title: resolveBloodKinship(base, p, blood),
+        chon: `${blood.up + blood.down}촌`,
+      });
     }
   }
 
@@ -385,7 +388,10 @@ export function computeKinshipMap(peopleList, rootId) {
       if (result.has(sid)) continue;
       const sp = byId.get(sid);
       if (sp) {
-        result.set(sid, resolveSpouseOfBlood(base, rel, blood, sp));
+        result.set(sid, {
+          title: resolveSpouseOfBlood(base, rel, blood, sp),
+          chon: `${blood.up + blood.down}촌`,
+        });
       }
     }
   }
@@ -401,7 +407,10 @@ export function computeKinshipMap(peopleList, rootId) {
       const b = findShortestBloodPath(sp.id, p.id, byId, childrenByParent);
       if (b) {
         spBloodPaths.set(p.id, b);
-        result.set(p.id, resolveInLawFromSpouse(base, sp, p, b));
+        result.set(p.id, {
+          title: resolveInLawFromSpouse(base, sp, p, b),
+          chon: `${b.up + b.down}촌`,
+        });
       }
     }
 
@@ -412,7 +421,10 @@ export function computeKinshipMap(peopleList, rootId) {
         if (result.has(sp2Id)) continue;
         const sp2 = byId.get(sp2Id);
         if (sp2) {
-          result.set(sp2Id, resolveSpouseOfInLaw(base, sp, inLawRel, b, sp2));
+          result.set(sp2Id, {
+            title: resolveSpouseOfInLaw(base, sp, inLawRel, b, sp2),
+            chon: `${b.up + b.down}촌`,
+          });
         }
       }
     }
@@ -426,7 +438,7 @@ export function computeKinshipMap(peopleList, rootId) {
       if (!cSpouse) continue;
       for (const sadonId of cSpouse.parentIds) {
         if (!result.has(sadonId) && byId.has(sadonId)) {
-          result.set(sadonId, '사돈');
+          result.set(sadonId, { title: '사돈', chon: '인척' });
         }
       }
     }
@@ -488,8 +500,8 @@ export function buildUnknownPersonClue(peopleList, unknownId) {
       const p = byId.get(curr.id);
       if (hasName(p)) {
         const kinship = computeKinshipMap(peopleList, p.id);
-        const relTitle = kinship.get(target.id);
-        return relTitle ? `${p.name}의 ${relTitle}` : `${p.name} 측 가족`;
+        const relEntry = kinship.get(target.id);
+        return relEntry?.title ? `${p.name}의 ${relEntry.title}` : `${p.name} 측 가족`;
       }
     }
     const p = byId.get(curr.id);

@@ -470,7 +470,7 @@ export function computeFamilyLayout(peopleList, options = {}) {
     minX = Math.min(minX, n.x - LAYOUT.NODE_SIZE / 2 - 20);
     maxX = Math.max(maxX, n.x + LAYOUT.NODE_SIZE / 2 + 20);
     minY = Math.min(minY, n.y - LAYOUT.NODE_SIZE / 2 - 20);
-    maxY = Math.max(maxY, n.y + LAYOUT.NODE_SIZE / 2 + (n.isSpouseNode ? 80 : 56));
+    maxY = Math.max(maxY, n.y + LAYOUT.NODE_SIZE / 2 + (n.isSpouseNode ? 86 : 58));
   }
 
   if (!Number.isFinite(minX)) {

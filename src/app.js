@@ -1435,7 +1435,7 @@ async function renderDashboard() {
   }
 }
 
-async function openTreeStudio(treeId, initialClanFocalId = null) {
+async function openTreeStudio(treeId, initialClanFocalId = null, { initialMode = 'view' } = {}) {
   try {
     const { tree, membership, ownerName } = await backend.getTree(treeId);
     currentTreeId = tree.id;
@@ -1467,7 +1467,7 @@ async function openTreeStudio(treeId, initialClanFocalId = null) {
     showScreen('studio');
 
     const firstId = clanFocalId || store.getAll()[0]?.id || null;
-    if (canEdit) {
+    if (canEdit && initialMode === 'edit') {
       setAppMode('edit');
       setSelection(firstId ? [firstId] : []);
     } else {
@@ -1557,7 +1557,7 @@ createTreeForm.addEventListener('submit', async (e) => {
     });
     createTreeModal.classList.add('hidden');
     showToast(`"${tree.title}" 가계도를 생성했습니다.`);
-    await openTreeStudio(tree.id, null);
+    await openTreeStudio(tree.id, null, { initialMode: chkNewTreeSample.checked ? 'view' : 'edit' });
   } catch (err) {
     showToast(err.message || '가계도 생성에 실패했습니다.');
   }

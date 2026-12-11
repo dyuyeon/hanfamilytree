@@ -20,6 +20,20 @@ function svgEl(tag, attrs = {}) {
   return el;
 }
 
+function estimateTextWidth(text, fontSize = 11.5) {
+  let width = 0;
+  for (const ch of String(text || '')) {
+    if (/[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(ch)) {
+      width += fontSize * 0.96;
+    } else if (ch === ' ' || ch === '/' || ch === '·') {
+      width += fontSize * 0.38;
+    } else {
+      width += fontSize * 0.6;
+    }
+  }
+  return width;
+}
+
 export class FamilyTreeRenderer {
   constructor(svgElement, { onSelectPerson, onSelectionChange, onOpenClan }) {
     this.svg = svgElement;
@@ -701,22 +715,66 @@ export class FamilyTreeRenderer {
         g.appendChild(nameText);
       }
 
-      // Sub-label: In View mode with kinshipRootId, show kinship title in subtle gray; otherwise show note/years
-      const kinshipTitle = this.kinshipMap ? this.kinshipMap.get(person.id) : null;
-      if (kinshipTitle) {
+      // Sub-label: In View mode with kinshipRootId, show [N촌 pill] + kinship title; otherwise show note/years
+      const kinshipEntry = this.kinshipMap ? this.kinshipMap.get(person.id) : null;
+      if (kinshipEntry) {
         const isRootSelf = person.id === this.kinshipRootId;
-        const kinshipY = isUnknownName ? half + 22 : half + 36;
-        const kText = svgEl('text', {
-          x: 0,
-          y: kinshipY,
+        const kinshipY = isUnknownName ? half + 24 : half + 38;
+        const chonLabel = kinshipEntry.chon || '기준';
+        const callLabel = isRootSelf ? '나' : kinshipEntry.title;
+
+        const pillW = Math.max(28, Math.ceil(estimateTextWidth(chonLabel, 10) + 12));
+        const pillH = 17;
+        const gap = 5;
+        const callW = estimateTextWidth(callLabel, 11.5);
+        const totalW = pillW + gap + callW;
+        const startX = -totalW / 2;
+
+        const kGroup = svgEl('g', {
+          class: 'node-kinship-group',
+          transform: `translate(0, ${kinshipY})`,
+        });
+
+        kGroup.appendChild(
+          svgEl('rect', {
+            class: 'node-kinship-pill',
+            x: startX,
+            y: -pillH / 2 - 1,
+            width: pillW,
+            height: pillH,
+            rx: pillH / 2,
+            ry: pillH / 2,
+            fill: isRootSelf ? '#2563EB' : '#F1F5F9',
+            stroke: isRootSelf ? '#1D4ED8' : '#CBD5E1',
+            'stroke-width': 1,
+          })
+        );
+
+        const pillText = svgEl('text', {
+          class: 'node-kinship-chon',
+          x: startX + pillW / 2,
+          y: 2.5,
           'text-anchor': 'middle',
-          fill: isRootSelf ? '#2563EB' : '#64748B',
+          fill: isRootSelf ? '#FFFFFF' : '#475569',
+          'font-size': 10,
+          'font-weight': 700,
+        });
+        pillText.textContent = chonLabel;
+        kGroup.appendChild(pillText);
+
+        const kText = svgEl('text', {
+          x: startX + pillW + gap,
+          y: 2.8,
+          'text-anchor': 'start',
+          fill: isRootSelf ? '#2563EB' : '#475569',
           'font-size': isRootSelf ? 12 : 11.5,
           'font-weight': isRootSelf ? 700 : 600,
           class: 'node-kinship-label',
         });
-        kText.textContent = isRootSelf ? '나 (기준인)' : kinshipTitle;
-        g.appendChild(kText);
+        kText.textContent = callLabel;
+        kGroup.appendChild(kText);
+
+        g.appendChild(kGroup);
       } else {
         const years =
           person.birthYear || person.deathYear
@@ -749,7 +807,7 @@ export class FamilyTreeRenderer {
             : surname.slice(0, 5);
         const btnW = Math.max(56, shortLabel.length * 10 + 28);
         const btnH = 22;
-        const btnY = half + 46;
+        const btnY = half + 51;
 
         const homeBtn = svgEl('g', {
           class: `spouse-home-btn${isUnlocked ? '' : ' locked'}`,
