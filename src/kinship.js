@@ -284,11 +284,18 @@ function resolveBloodKinship(base, target, blood) {
   // Parent's first cousin: 아버지/어머니의 사촌 (up=3, down=2)
   if (up === 3 && down === 2) {
     const parent = nodes[1];
+    const gp = nodes[2];
+    const gpSib = nodes[4];
     const isMaternal = parent && parent.gender === 'F';
     if (isMaternal) {
       return { title: isTargetMale ? '외삼촌아저씨' : '이모아주머니' };
     }
-    return { title: isTargetMale ? '아저씨' : '고모아주머니' };
+    if (!isTargetMale) return { title: '고모아주머니' };
+    const olderByAge = isOlderSibling(target, parent);
+    const older = olderByAge !== null ? olderByAge : gpSib && gp ? isOlderSibling(gpSib, gp) : null;
+    if (older === true) return { title: '아저씨/큰아버지' };
+    if (older === false) return { title: '아저씨/작은아버지' };
+    return { title: '아저씨/작은아버지', alt: '아저씨/큰아버지, 아저씨/작은아버지' };
   }
 
   // Parent's 6촌 (up=4, down=3)
@@ -417,6 +424,16 @@ function resolveSpouseOfBlood(base, bloodRel, blood, spouse) {
   // Parent's cousin / 6촌's spouse (up=3,down=2 or up=4,down=3)
   if ((up === 3 && down === 2) || (up === 4 && down === 3)) {
     if (bloodRel.gender === 'M' && !isSpouseMale) {
+      if (up === 3 && down === 2) {
+        const parent = nodes[1];
+        const gp = nodes[2];
+        const gpSib = nodes[4];
+        const olderByAge = isOlderSibling(bloodRel, parent);
+        const older = olderByAge !== null ? olderByAge : gpSib && gp ? isOlderSibling(gpSib, gp) : null;
+        if (older === true) return { title: '아주머니/큰어머니' };
+        if (older === false) return { title: '아주머니/작은어머니' };
+        return { title: '아주머니/작은어머니', alt: '아주머니/큰어머니, 아주머니/작은어머니' };
+      }
       return { title: '아주머니' };
     }
     if (bloodRel.gender === 'F' && isSpouseMale) {

@@ -58,7 +58,7 @@ function splitKinshipLines(label) {
 
   const slashIdx = str.indexOf('/');
   if (slashIdx > 1 && str.length - slashIdx >= 2) {
-    return [str.slice(0, slashIdx), str.slice(slashIdx)];
+    return [str.slice(0, slashIdx + 1), str.slice(slashIdx + 1)];
   }
 
   const mid = Math.ceil(str.length / 2);
