@@ -37,6 +37,9 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Header */
@@ -179,6 +182,8 @@ html, body {
   cursor: pointer;
   user-select: none;
   padding: 0 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .csv-option-toggle input {
@@ -963,6 +968,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .form-group label {
@@ -972,6 +978,8 @@ html, body {
 }
 
 .form-group input[type="text"] {
+  width: 100%;
+  min-width: 0;
   padding: 9px 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1370,7 +1378,9 @@ html, body {
    ========================================================= */
 .landing-screen {
   height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: radial-gradient(circle at top right, #eff6ff 0%, #f8fafc 45%, #fdf2f8 100%);
   display: flex;
   flex-direction: column;
@@ -1526,7 +1536,9 @@ html, body {
    ========================================================= */
 .dashboard-screen {
   height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--bg);
   display: flex;
   flex-direction: column;
@@ -1855,17 +1867,218 @@ html, body {
 @media (max-width: 960px) {
   .topbar {
     height: auto;
-    padding: 12px 16px;
+    padding: 10px 14px;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    gap: 8px;
   }
+
+  .topbar-left {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .topbar .subtitle {
+    display: none;
+  }
+
+  .toolbar-actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .toolbar-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .view-kinship-bar {
+    width: 100%;
+    justify-content: space-between;
+    border-radius: 10px;
+    padding: 7px 12px;
+  }
+
   .workspace {
     flex-direction: column;
   }
+
   .sidebar {
     width: 100%;
-    height: 45vh;
+    height: 44dvh;
     border-left: none;
     border-top: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 640px) {
+  /* Prevent iOS Safari zoom when focusing inputs */
+  input[type="text"],
+  input[type="search"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Landing Mobile */
+  .landing-header {
+    padding: 0 14px;
+    height: 60px;
+  }
+
+  .landing-header h1 {
+    font-size: 14px;
+  }
+
+  .landing-main {
+    padding: 28px 16px 48px;
+    gap: 28px;
+  }
+
+  .hero-title {
+    font-size: 25px;
+  }
+
+  .hero-desc {
+    font-size: 13.5px;
+  }
+
+  .hero-cta-row {
+    width: 100%;
+  }
+
+  .hero-cta-row .btn-lg {
+    width: 100%;
+  }
+
+  .landing-features {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  /* Dashboard Mobile */
+  .dash-header {
+    height: auto;
+    padding: 10px 14px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .dash-header .subtitle {
+    display: none;
+  }
+
+  .dash-user-bar {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .dash-main {
+    padding: 18px 14px 48px;
+    gap: 18px;
+  }
+
+  .dash-action-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .dash-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .join-invite-form {
+    width: 100%;
+  }
+
+  .join-invite-form input {
+    flex: 1;
+    width: auto;
+  }
+
+  #btn-open-create-tree {
+    width: 100%;
+  }
+
+  .dash-tree-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Studio Mobile */
+  .brand-icon {
+    display: none;
+  }
+
+  .studio-title-row h1 {
+    font-size: 14px;
+    max-width: 145px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mode-btn {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+
+  .canvas-legend {
+    left: 10px;
+    bottom: 10px;
+    right: 134px;
+    padding: 6px 9px;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 10.5px;
+  }
+
+  .zoom-controls {
+    right: 10px;
+    bottom: 10px;
+    padding: 3px;
+  }
+
+  .icon-btn {
+    min-width: 32px;
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .clan-banner {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    padding: 7px 10px;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .clan-banner-sub {
+    display: none;
+  }
+
+  .view-kinship-text {
+    font-size: 11.5px;
+  }
+
+  .modal-dialog {
+    max-height: 88dvh;
+    border-radius: 14px;
+  }
+
+  .toast {
+    width: calc(100% - 32px);
+    text-align: center;
+    bottom: 16px;
   }
 }

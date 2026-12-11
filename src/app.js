@@ -1686,4 +1686,35 @@ async function bootstrap() {
   await onAuthReady();
 }
 
+// ============================================================
+// PWA Service Worker & Install Prompt
+// ============================================================
+let deferredInstallPrompt = null;
+const btnInstallPwa = document.getElementById('btn-install-pwa');
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (btnInstallPwa) btnInstallPwa.classList.remove('hidden');
+});
+
+if (btnInstallPwa) {
+  btnInstallPwa.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    btnInstallPwa.classList.add('hidden');
+    if (outcome === 'accepted') {
+      showToast('앱이 홈 화면에 설치되었습니다!');
+    }
+  });
+}
+
 bootstrap();

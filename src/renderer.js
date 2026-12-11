@@ -76,6 +76,11 @@ export class FamilyTreeRenderer {
     this.interactionMode = 'pan'; // 'pan' | 'select'
     this.isPanning = false;
     this.panStart = { x: 0, y: 0 };
+    this.activeTouches = new Map(); // pointerId -> { x, y } for 2-finger pinch-to-zoom
+    this.pinchStartDist = 0;
+    this.pinchStartScale = 1;
+    this.pinchStartTransform = { x: 0, y: 0 };
+    this.pinchMid = { x: 0, y: 0 };
     this.isSelecting = false;
     this.selectStart = { x: 0, y: 0 };
     this.selectCurrent = { x: 0, y: 0 };
@@ -217,6 +222,27 @@ export class FamilyTreeRenderer {
 
   bindInteractions() {
     const handlePointerMove = (e) => {
+      if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+        this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouches.size === 2) {
+          e.preventDefault();
+          const pts = Array.from(this.activeTouches.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (this.pinchStartDist > 0) {
+            const rect = this.svg.getBoundingClientRect();
+            const currMidX = (pts[0].x + pts[1].x) / 2 - rect.left;
+            const currMidY = (pts[0].y + pts[1].y) / 2 - rect.top;
+            const nextScale = Math.min(2.5, Math.max(0.25, this.pinchStartScale * (dist / this.pinchStartDist)));
+            const ratio = nextScale / this.pinchStartScale;
+            this.transform.scale = nextScale;
+            this.transform.x = currMidX - (this.pinchMid.x - this.pinchStartTransform.x) * ratio;
+            this.transform.y = currMidY - (this.pinchMid.y - this.pinchStartTransform.y) * ratio;
+            this.applyTransform();
+          }
+          return;
+        }
+      }
+
       if (this.isSelecting) {
         e.preventDefault();
         const rect = this.svg.getBoundingClientRect();
@@ -254,7 +280,24 @@ export class FamilyTreeRenderer {
       this.applyTransform();
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (e) => {
+      if (e && e.pointerType === 'touch') {
+        this.activeTouches.delete(e.pointerId);
+        if (this.activeTouches.size < 2) {
+          this.pinchStartDist = 0;
+        }
+        if (this.activeTouches.size === 1) {
+          // Seamlessly transition back to 1-finger pan with the remaining finger
+          const remaining = Array.from(this.activeTouches.values())[0];
+          this.isPanning = true;
+          this.panStart = {
+            x: remaining.x - this.transform.x,
+            y: remaining.y - this.transform.y,
+          };
+          return;
+        }
+      }
+
       if (this.isSelecting) {
         this.isSelecting = false;
         this.marqueeRect.setAttribute('visibility', 'hidden');
@@ -290,8 +333,33 @@ export class FamilyTreeRenderer {
     };
 
     this.svg.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.pointerType !== 'touch') return;
       if (e.target.closest('.spouse-home-btn')) return;
+
+      // Track touch pointers for 2-finger pinch-to-zoom
+      if (e.pointerType === 'touch') {
+        this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouches.size === 2) {
+          e.preventDefault();
+          this.isPanning = false;
+          this.isSelecting = false;
+          this.marqueeRect.setAttribute('visibility', 'hidden');
+          const pts = Array.from(this.activeTouches.values());
+          const rect = this.svg.getBoundingClientRect();
+          this.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          this.pinchStartScale = this.transform.scale;
+          this.pinchStartTransform = { x: this.transform.x, y: this.transform.y };
+          this.pinchMid = {
+            x: (pts[0].x + pts[1].x) / 2 - rect.left,
+            y: (pts[0].y + pts[1].y) / 2 - rect.top,
+          };
+          window.addEventListener('pointermove', handlePointerMove, { passive: false });
+          window.addEventListener('pointerup', handlePointerUp);
+          window.addEventListener('pointercancel', handlePointerUp);
+          return;
+        }
+      }
+
       const hitNode = e.target.closest('.person-node');
       const useMarquee = this.interactionMode === 'select' || e.shiftKey;
 
