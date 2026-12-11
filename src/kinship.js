@@ -118,18 +118,32 @@ function siblingSpouseTitle(base, sibling, spouse) {
 
 function buildGraphMaps(peopleList) {
   const byId = new Map(peopleList.map((p) => [p.id, p]));
+  const effectiveParentsById = new Map();
   const childrenByParent = new Map();
+
   for (const p of peopleList) {
-    for (const pid of p.parentIds) {
-      if (!byId.has(pid)) continue;
+    const parents = p.parentIds.filter((pid) => byId.has(pid));
+    // If only 1 parent is recorded and that parent has a single spouse, treat the spouse as co-parent for kinship
+    if (parents.length === 1) {
+      const onlyParent = byId.get(parents[0]);
+      if (onlyParent && onlyParent.spouseIds.length === 1) {
+        const coParentId = onlyParent.spouseIds[0];
+        if (byId.has(coParentId) && coParentId !== p.id && !parents.includes(coParentId)) {
+          parents.push(coParentId);
+        }
+      }
+    }
+    effectiveParentsById.set(p.id, parents);
+
+    for (const pid of parents) {
       if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
       childrenByParent.get(pid).push(p);
     }
   }
-  return { byId, childrenByParent };
+  return { byId, effectiveParentsById, childrenByParent };
 }
 
-function findShortestBloodPath(fromId, toId, byId, childrenByParent) {
+function findShortestBloodPath(fromId, toId, byId, effectiveParentsById, childrenByParent) {
   if (fromId === toId) return { up: 0, down: 0, nodes: [byId.get(fromId)] };
 
   const visited = new Set([fromId]);
@@ -141,7 +155,8 @@ function findShortestBloodPath(fromId, toId, byId, childrenByParent) {
     if (!p) continue;
 
     if (curr.down === 0) {
-      for (const pid of p.parentIds) {
+      const parents = effectiveParentsById.get(curr.id) || [];
+      for (const pid of parents) {
         if (!byId.has(pid) || visited.has(pid)) continue;
         const nextPath = [...curr.path, pid];
         if (pid === toId) {
@@ -568,7 +583,7 @@ export function computeKinshipMap(peopleList, rootId) {
   const result = new Map();
   if (!rootId || !peopleList || peopleList.length === 0) return result;
 
-  const { byId, childrenByParent } = buildGraphMaps(peopleList);
+  const { byId, effectiveParentsById, childrenByParent } = buildGraphMaps(peopleList);
   const base = byId.get(rootId);
   if (!base) return result;
 
@@ -586,7 +601,7 @@ export function computeKinshipMap(peopleList, rootId) {
   const bloodPaths = new Map();
   for (const p of peopleList) {
     if (p.id === base.id || result.has(p.id)) continue;
-    const blood = findShortestBloodPath(base.id, p.id, byId, childrenByParent);
+    const blood = findShortestBloodPath(base.id, p.id, byId, effectiveParentsById, childrenByParent);
     if (blood) {
       bloodPaths.set(p.id, blood);
       const resolved = resolveBloodKinship(base, p, blood);
@@ -624,7 +639,7 @@ export function computeKinshipMap(peopleList, rootId) {
     const spBloodPaths = new Map();
     for (const p of peopleList) {
       if (result.has(p.id)) continue;
-      const b = findShortestBloodPath(sp.id, p.id, byId, childrenByParent);
+      const b = findShortestBloodPath(sp.id, p.id, byId, effectiveParentsById, childrenByParent);
       if (b) {
         spBloodPaths.set(p.id, b);
         const resolved = resolveInLawFromSpouse(base, sp, p, b);
@@ -662,7 +677,7 @@ export function computeKinshipMap(peopleList, rootId) {
       if (!cSpouse) continue;
       for (const p of peopleList) {
         if (result.has(p.id)) continue;
-        const b = findShortestBloodPath(cSpouse.id, p.id, byId, childrenByParent);
+        const b = findShortestBloodPath(cSpouse.id, p.id, byId, effectiveParentsById, childrenByParent);
         if (b && b.up >= 1 && b.down <= 1) {
           const resolved = resolveSadonKinship(cSpouse, p, b);
           result.set(p.id, {
